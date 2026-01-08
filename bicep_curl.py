@@ -4,21 +4,13 @@ import mediapipe as mp
 from mediapipe.tasks import python
 from mediapipe.tasks.python import vision
 import av
-
-def calculate_angle(a, b, c):
-    a = np.array(a)
-    b = np.array(b)
-    c = np.array(c)
-    ba = a - b
-    bc = c - b
-    cos = np.dot(ba, bc) / (np.linalg.norm(ba)*np.linalg.norm(bc) + 1e-6)
-    return np.degrees(np.arccos(np.clip(cos, -1, 1)))
+from exercise_modules import process_bicep, calculate_angle
 
 class BicepCurlVideoProcessor:
     def __init__(self, pose_landmarker):
         self.pose_landmarker = pose_landmarker
         self.bicep_curl_count = 0
-        self.state = "down"  # Start assuming arms are bent (down position for curls)
+        self.state = "unknown"  # Start with unknown state, will detect initial pose
         self.down_counter = 0  # Counter for frames in down position (arms bent)
         self.up_counter = 0    # Counter for frames in up position (arms extended)
         self.min_down_frames = 10  # Minimum frames to be considered a valid down position
@@ -28,6 +20,7 @@ class BicepCurlVideoProcessor:
         self.landmark_buffer = []  # Buffer for temporal smoothing
         self.buffer_size = 10  # Increased buffer size for better averaging
         self.min_visibility = 0.7  # Minimum landmark visibility threshold
+        self.initialized = False  # Flag to track if initial pose has been detected
 
     def recv(self, frame):
         img = frame.to_ndarray(format="bgr24")
@@ -107,39 +100,42 @@ class BicepCurlVideoProcessor:
 
             lm = results.pose_landmarks[0]
 
-            # Calculate elbow angles for both arms and average
-            left_shoulder = [lm[11].x, lm[11].y]  # LEFT_SHOULDER
-            left_elbow = [lm[13].x, lm[13].y]    # LEFT_ELBOW
-            left_wrist = [lm[15].x, lm[15].y]    # LEFT_WRIST
+            # Detect initial pose if not initialized
+            if not self.initialized:
+                left_shoulder = [lm[11].x, lm[11].y]
+                left_elbow = [lm[13].x, lm[13].y]
+                left_wrist = [lm[15].x, lm[15].y]
+                right_shoulder = [lm[12].x, lm[12].y]
+                right_elbow = [lm[14].x, lm[14].y]
+                right_wrist = [lm[16].x, lm[16].y]
 
-            right_shoulder = [lm[12].x, lm[12].y]  # RIGHT_SHOULDER
-            right_elbow = [lm[14].x, lm[14].y]    # RIGHT_ELBOW
-            right_wrist = [lm[16].x, lm[16].y]    # RIGHT_WRIST
+                left_elbow_angle = calculate_angle(left_shoulder, left_elbow, left_wrist)
+                right_elbow_angle = calculate_angle(right_shoulder, right_elbow, right_wrist)
+                elbow_angle = (left_elbow_angle + right_elbow_angle) / 2
 
-            left_elbow_angle = calculate_angle(left_shoulder, left_elbow, left_wrist)
-            right_elbow_angle = calculate_angle(right_shoulder, right_elbow, right_wrist)
-            elbow_angle = (left_elbow_angle + right_elbow_angle) / 2
+                # Set initial state based on current pose
+                if elbow_angle < 110:
+                    self.state = "down"
+                else:
+                    self.state = "up"
+                self.initialized = True
+
+            # Use process_bicep for detection logic
+            state_data = {
+                'bicep_curl_count': self.bicep_curl_count,
+                'state': self.state,
+                'down_counter': self.down_counter,
+                'up_counter': self.up_counter,
+                'min_down_frames': self.min_down_frames,
+                'min_up_frames': self.min_up_frames
+            }
+            state_data, feedback_message, elbow_angle = process_bicep(lm, state_data)
+            self.bicep_curl_count = state_data['bicep_curl_count']
+            self.state = state_data['state']
+            self.down_counter = state_data['down_counter']
+            self.up_counter = state_data['up_counter']
 
             elbow_angle_display = f"Elbow Angle: {elbow_angle:.1f}°"
-
-            # REP COUNTING for bicep curls: down when arms are bent (low angle), up when extended (high angle)
-            if elbow_angle < 85:  # Arms bent (down position) - more relaxed threshold
-                self.down_counter += 1
-                self.up_counter = 0
-                if self.down_counter >= self.min_down_frames and self.state == "up":
-                    self.state = "down"
-                    feedback_message = "Good contraction!"
-            elif elbow_angle > 130:  # Arms extended (up position) - more relaxed threshold
-                self.up_counter += 1
-                self.down_counter = 0
-                if self.up_counter >= self.min_up_frames and self.state == "down":
-                    self.bicep_curl_count += 1
-                    self.state = "up"
-                    feedback_message = "Nice curl!"
-            else:
-                # Reset counters if angle is in middle range
-                self.down_counter = 0
-                self.up_counter = 0
 
         else:
             feedback_message = "No pose detected"
