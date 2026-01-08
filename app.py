@@ -11,6 +11,8 @@ import urllib.request
 import time
 import threading
 from bicep_curl import BicepCurlVideoProcessor
+from exercise_modules import process_squat
+from exercise_engine import ExerciseEngine
 
 st.set_page_config(
     page_title="Cureocity Motion AI",
@@ -69,7 +71,7 @@ st.markdown("**Clinical-grade biomechanical analysis and rep counting**")
 
 exercise = st.sidebar.selectbox(
     "Select Workout:",
-    ["Select an exercise", "Squats", "Bicep Curls"],
+    ["Select an exercise", "Squats", "Bicep Curls", "Push-ups"],
     index=0
 )
 
@@ -90,21 +92,12 @@ pose_landmarker = vision.PoseLandmarker.create_from_options(options)
 
 RTC_CONFIGURATION = RTCConfiguration({"iceServers": [{"urls": ["stun:stun.l.google.com:19302"]}]})
 
-def calculate_angle(a, b, c):
-    a, b, c = np.array(a), np.array(b), np.array(c)
-    ba, bc = a - b, c - b
-    cos = np.dot(ba, bc) / (np.linalg.norm(ba)*np.linalg.norm(bc) + 1e-6)
-    return np.degrees(np.arccos(np.clip(cos, -1, 1)))
+
 
 class VideoProcessor:
     def __init__(self, pose_landmarker):
         self.pose_landmarker = pose_landmarker
-        self.squat_count = 0
-        self.state = "up"
-        self.down_counter = 0
-        self.up_counter = 0
-        self.min_down_frames = 10
-        self.min_up_frames = 5
+        self.engine = ExerciseEngine()
 
     def recv(self, frame):
         img = frame.to_ndarray(format="bgr24")
@@ -117,31 +110,34 @@ class VideoProcessor:
 
         if results.pose_landmarks:
             lm = results.pose_landmarks[0]
-            
-            # Draw Connections with better visibility
+
+            # Draw landmarks
+            landmarks = []
             for landmark in lm:
                 px, py = int(landmark.x * img.shape[1]), int(landmark.y * img.shape[0])
+                landmarks.append((px, py))
                 cv2.circle(img, (px, py), 4, (255, 255, 0), -1)
 
-            # Squat Logic
-            l_hip, l_knee, l_ankle = [lm[23].x, lm[23].y], [lm[25].x, lm[25].y], [lm[27].x, lm[27].y]
-            knee_angle = calculate_angle(l_hip, l_knee, l_ankle)
-            
-            l_shldr = [lm[11].x, lm[11].y]
-            back_angle = calculate_angle(l_shldr, l_hip, l_knee)
-            angles = {"Knee": knee_angle, "Back": back_angle}
+            # Draw connections for skeleton overlay
+            pose_connections = [
+                (11, 12), (11, 13), (13, 15),  # Left arm
+                (12, 14), (14, 16),  # Right arm
+                (11, 23), (12, 24), (23, 24),  # Torso
+                (23, 25), (25, 27),  # Left leg
+                (24, 26), (26, 28),  # Right leg
+                (9, 10), (9, 11), (10, 12),  # Head and neck
+            ]
+            for connection in pose_connections:
+                start_idx, end_idx = connection
+                if start_idx < len(landmarks) and end_idx < len(landmarks):
+                    cv2.line(img, landmarks[start_idx], landmarks[end_idx], (255, 255, 255), 2)
 
-            if knee_angle < 85:
-                self.down_counter += 1
-                if self.down_counter >= self.min_down_frames and self.state == "up":
-                    self.state = "down"
-            elif knee_angle > 160:
-                if self.state == "down":
-                    self.squat_count += 1
-                    self.state = "up"
-                self.down_counter = 0
-
-            if back_angle < 150: feedback_message = "KEEP BACK STRAIGHT"
+            # Use ExerciseEngine for processing
+            result = self.engine.process(lm)
+            state_data, feedback_message, angles = result
+            self.squat_count = state_data.get('squat_count', 0)
+            self.state = state_data.get('state', 'up')
+            self.down_counter = state_data.get('down_counter', 0)
 
         # --- TASK: HUD INTEGRATION ---
         draw_ui_hud(img, self.squat_count, self.state, feedback_message, angles)
@@ -174,4 +170,4 @@ with st.expander("📋 Cureocity Product Vision & Usage", expanded=False):
     """)
 
 st.markdown("---")
-st.markdown("Built for Cureocity | Powered by MediaPipe & Streamlit")
+st.markdown("Built for Cureocity | Powered by MediaPipe & Streamlit") 
