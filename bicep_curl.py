@@ -1,8 +1,6 @@
 import cv2
 import numpy as np
 import mediapipe as mp
-from mediapipe.tasks import python
-from mediapipe.tasks.python import vision
 import av
 from exercise_modules import process_bicep, calculate_angle
 
@@ -10,147 +8,48 @@ class BicepCurlVideoProcessor:
     def __init__(self, pose_landmarker):
         self.pose_landmarker = pose_landmarker
         self.bicep_curl_count = 0
-        self.state = "unknown"  # Start with unknown state, will detect initial pose
-        self.down_counter = 0  # Counter for frames in down position (arms bent)
-        self.up_counter = 0    # Counter for frames in up position (arms extended)
-        self.min_down_frames = 10  # Minimum frames to be considered a valid down position
-        self.min_up_frames = 5    # Minimum frames to be considered back up
-        self.prev_landmarks = None  # For smoothing
-        self.smoothing_factor = 0.9  # Increased smoothing for better stability
-        self.landmark_buffer = []  # Buffer for temporal smoothing
-        self.buffer_size = 10  # Increased buffer size for better averaging
-        self.min_visibility = 0.7  # Minimum landmark visibility threshold
-        self.initialized = False  # Flag to track if initial pose has been detected
+        self.state = "up"
+        self.landmark_buffer = []
+        self.buffer_size = 10
+        self.smoothing_factor = 0.9
+        self.prev_landmarks = None
 
     def recv(self, frame):
         img = frame.to_ndarray(format="bgr24")
         img = cv2.flip(img, 1)
-
-        # Create mp.Image from numpy array
         mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=cv2.cvtColor(img, cv2.COLOR_BGR2RGB))
-
-        # Detect pose landmarks
         results = self.pose_landmarker.detect(mp_image)
 
         feedback_message = ""
-        elbow_angle_display = ""
-
         if results.pose_landmarks:
-            # Get raw landmarks
             raw_landmarks = []
             for landmark in results.pose_landmarks[0]:
-                x = landmark.x * img.shape[1]
-                y = landmark.y * img.shape[0]
-                raw_landmarks.append((x, y))
+                raw_landmarks.append((landmark.x * img.shape[1], landmark.y * img.shape[0]))
 
-            # Apply exponential smoothing to reduce shivering
-            if self.prev_landmarks is None:
-                self.prev_landmarks = raw_landmarks.copy()
+            if self.prev_landmarks is None: self.prev_landmarks = raw_landmarks.copy()
             else:
                 for i in range(len(raw_landmarks)):
-                    prev_x, prev_y = self.prev_landmarks[i]
-                    curr_x, curr_y = raw_landmarks[i]
-                    smoothed_x = self.smoothing_factor * prev_x + (1 - self.smoothing_factor) * curr_x
-                    smoothed_y = self.smoothing_factor * prev_y + (1 - self.smoothing_factor) * curr_y
-                    self.prev_landmarks[i] = (smoothed_x, smoothed_y)
+                    self.prev_landmarks[i] = (self.smoothing_factor * self.prev_landmarks[i][0] + (1 - self.smoothing_factor) * raw_landmarks[i][0],
+                                              self.smoothing_factor * self.prev_landmarks[i][1] + (1 - self.smoothing_factor) * raw_landmarks[i][1])
 
-            # Add to buffer for temporal averaging
-            self.landmark_buffer.append(self.prev_landmarks.copy())
-            if len(self.landmark_buffer) > self.buffer_size:
-                self.landmark_buffer.pop(0)
-
-            # Use temporal averaging if buffer is full
-            if len(self.landmark_buffer) == self.buffer_size:
-                averaged_landmarks = []
-                for i in range(len(self.prev_landmarks)):
-                    avg_x = sum([frame[i][0] for frame in self.landmark_buffer]) / self.buffer_size
-                    avg_y = sum([frame[i][1] for frame in self.landmark_buffer]) / self.buffer_size
-                    averaged_landmarks.append((avg_x, avg_y))
-                landmarks = [(int(x), int(y)) for x, y in averaged_landmarks]
-            else:
-                landmarks = [(int(x), int(y)) for x, y in self.prev_landmarks]
-
-            # Convert to integer coordinates for drawing
             landmarks = [(int(x), int(y)) for x, y in self.prev_landmarks]
 
-            # Draw landmarks
+            # REFINED CLINICAL VISUALS
             for x, y in landmarks:
-                cv2.circle(img, (x, y), 5, (0, 255, 0), -1)
+                cv2.circle(img, (x, y), 5, (255, 255, 0), -1) 
+            connections = [(11, 12), (11, 13), (13, 15), (12, 14), (14, 16), (11, 23), (12, 24)]
+            for s, e in connections:
+                cv2.line(img, landmarks[s], landmarks[e], (255, 255, 255), 3) 
 
-            # Draw connections (focus on upper body for bicep curls) - only draw if landmarks are stable
-            pose_connections = [
-                (11, 12), (11, 13), (13, 15),  # Left arm (main connections)
-                (12, 14), (14, 16),  # Right arm (main connections)
-                (11, 23), (12, 24), (23, 24),  # Shoulders to hips (torso)
-                (9, 10), (9, 11), (10, 12),  # Head and neck
-            ]
-            for connection in pose_connections:
-                start_idx, end_idx = connection
-                if start_idx < len(landmarks) and end_idx < len(landmarks):
-                    # Only draw connection if both points are within reasonable distance (not jumping)
-                    start_point = landmarks[start_idx]
-                    end_point = landmarks[end_idx]
-                    distance = np.sqrt((start_point[0] - end_point[0])**2 + (start_point[1] - end_point[1])**2)
-                    if distance < img.shape[1] * 0.5:  # Max reasonable distance
-                        cv2.line(img, start_point, end_point, (255, 255, 255), 2)
-
-            # Add visual feedback for stability
-            stability_text = "Stable" if len(self.landmark_buffer) == self.buffer_size else "Stabilizing..."
-            cv2.putText(img, f"Stability: {stability_text}", (10, 190), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2)
-
-            lm = results.pose_landmarks[0]
-
-            # Detect initial pose if not initialized
-            if not self.initialized:
-                left_shoulder = [lm[11].x, lm[11].y]
-                left_elbow = [lm[13].x, lm[13].y]
-                left_wrist = [lm[15].x, lm[15].y]
-                right_shoulder = [lm[12].x, lm[12].y]
-                right_elbow = [lm[14].x, lm[14].y]
-                right_wrist = [lm[16].x, lm[16].y]
-
-                left_elbow_angle = calculate_angle(left_shoulder, left_elbow, left_wrist)
-                right_elbow_angle = calculate_angle(right_shoulder, right_elbow, right_wrist)
-                elbow_angle = (left_elbow_angle + right_elbow_angle) / 2
-
-                # Set initial state based on current pose
-                if elbow_angle < 110:
-                    self.state = "down"
-                else:
-                    self.state = "up"
-                self.initialized = True
-
-            # Use process_bicep for detection logic
-            state_data = {
-                'bicep_curl_count': self.bicep_curl_count,
-                'state': self.state,
-                'down_counter': self.down_counter,
-                'up_counter': self.up_counter,
-                'min_down_frames': self.min_down_frames,
-                'min_up_frames': self.min_up_frames
-            }
-            state_data, feedback_message, elbow_angle = process_bicep(lm, state_data)
+            state_data = {'bicep_curl_count': self.bicep_curl_count, 'state': self.state, 'down_counter': 0, 'up_counter': 0, 'min_down_frames': 5, 'min_up_frames': 3}
+            state_data, feedback_message, _ = process_bicep(results.pose_landmarks[0], state_data)
             self.bicep_curl_count = state_data['bicep_curl_count']
             self.state = state_data['state']
-            self.down_counter = state_data['down_counter']
-            self.up_counter = state_data['up_counter']
 
-            elbow_angle_display = f"Elbow Angle: {elbow_angle:.1f}°"
-
-        else:
-            feedback_message = "No pose detected"
-            self.down_counter = 0
-            self.up_counter = 0
-
-        # Display info on frame
-        # Add background for rep count
-        rep_text = f"Reps: {self.bicep_curl_count}"
-        (text_width, text_height), _ = cv2.getTextSize(rep_text, cv2.FONT_HERSHEY_SIMPLEX, 1, 2)
-        cv2.rectangle(img, (5, 5), (15 + text_width, 15 + text_height), (0, 0, 0), -1)  # Black background
-        cv2.putText(img, rep_text, (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
-
-        cv2.putText(img, f"State: {self.state}", (10, 70), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 0, 0), 2)
-        cv2.putText(img, elbow_angle_display, (10, 110), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 0), 2)
-        cv2.putText(img, feedback_message, (10, 150), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
+        # HUD Overlay
+        cv2.rectangle(img, (0, 0), (240, 75), (59, 130, 246), -1) 
+        cv2.putText(img, f"REPS: {self.bicep_curl_count}", (20, 55), cv2.FONT_HERSHEY_DUPLEX, 1.3, (255, 255, 255), 3)
+        if feedback_message:
+             cv2.putText(img, feedback_message, (10, img.shape[0]-35), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (0, 0, 255), 3)
 
         return av.VideoFrame.from_ndarray(img, format="bgr24")
