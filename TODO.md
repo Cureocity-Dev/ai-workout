@@ -1,14 +1,7 @@
-# Push-Up Detection Implementation TODO
+# Performance Cleanup TODO
 
-## Completed Tasks
-- [x] Add `process_pushup` function to `exercise_modules.py`
-  - Tracks shoulder, elbow, wrist landmarks
-  - Computes elbow angle
-  - Counts reps when down (elbow angle < 90) and up (elbow angle > 160)
-  - Returns rep count + feedback
-- [x] Update import in `exercise_engine.py` to include `process_pushup`
-- [x] Add elif clause for "pushup" in `ExerciseEngine.process` method
-- [x] Integrate into ExerciseEngine
-
-## Summary
-Push-Up Detection has been successfully added to the ExerciseEngine. The `process_pushup` function tracks key landmarks, computes elbow angles, and counts reps based on specified thresholds, providing feedback for user guidance.
+- [x] Remove debug print statements from demo.py
+- [x] Lower EMA smoothing alpha in app.py to 0.1 for better skeleton alignment
+- [x] Reduce min_down_frames to 5 and min_up_frames to 3 in pushups.py for smoother rep counter updates
+- [x] Remove unnecessary debug text from pushups.py
+- [x] Implement frame counting for smoother rep counter updates in exercise_modules.py

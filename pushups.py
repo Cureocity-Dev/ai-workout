@@ -20,8 +20,8 @@ class PushupVideoProcessor:
         self.state = "up"
         self.down_counter = 0  # Counter for frames in down position
         self.up_counter = 0    # Counter for frames in up position
-        self.min_down_frames = 10  # Minimum frames to be considered a valid down position
-        self.min_up_frames = 5    # Minimum frames to be considered back up
+        self.min_down_frames = 5  # Minimum frames to be considered a valid down position
+        self.min_up_frames = 3    # Minimum frames to be considered back up
 
     def recv(self, frame):
         img = frame.to_ndarray(format="bgr24")
@@ -103,7 +103,6 @@ class PushupVideoProcessor:
         # Display info on frame
         cv2.putText(img, f"Push-ups: {self.pushup_count}", (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
         cv2.putText(img, f"State: {self.state}", (10, 70), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 0, 0), 2)
-        cv2.putText(img, elbow_angle_display, (10, 110), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 0), 2)
-        cv2.putText(img, feedback_message, (10, 150), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
+        cv2.putText(img, feedback_message, (10, 110), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
 
         return av.VideoFrame.from_ndarray(img, format="bgr24")
