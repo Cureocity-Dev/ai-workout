@@ -9,84 +9,64 @@ def calculate_angle(a, b, c):
 def process_squat(lm, state_data):
     knee_angle = calculate_angle([lm[23].x, lm[23].y], [lm[25].x, lm[25].y], [lm[27].x, lm[27].y])
     feedback = ""
+    
     if knee_angle < 95:
         state_data['down_counter'] += 1
-        state_data['up_counter'] = 0
-        if state_data['down_counter'] >= state_data['min_down_frames'] and state_data['state'] == "up":
+        if state_data['down_counter'] >= 5 and state_data['state'] == "up":
             state_data['state'] = "down"
             feedback = "GOOD DEPTH"
-    elif knee_angle > 155:
-        state_data['up_counter'] += 1
-        state_data['down_counter'] = 0
-        if state_data['up_counter'] >= state_data['min_up_frames'] and state_data['state'] == "down":
+    elif knee_angle > 160:
+        if state_data['state'] == "down":
             state_data['squat_count'] += 1
             state_data['state'] = "up"
-            feedback = "REP COMPLETE"
-    else:
+            feedback = "GOOD REP!"
         state_data['down_counter'] = 0
-        state_data['up_counter'] = 0
+    
     if state_data['state'] == "up" and 100 < knee_angle < 140:
         feedback = "LOWER YOUR HIPS"
-    return state_data, feedback, {"Knee": knee_angle}
+    return state_data, feedback, knee_angle
 
 def process_bicep(lm, state_data):
     l_angle = calculate_angle([lm[11].x, lm[11].y], [lm[13].x, lm[13].y], [lm[15].x, lm[15].y])
     r_angle = calculate_angle([lm[12].x, lm[12].y], [lm[14].x, lm[14].y], [lm[16].x, lm[16].y])
     elbow_angle = (l_angle + r_angle) / 2
     feedback = ""
-    if elbow_angle < 40: state_data['state'] = "contracted"
-    elif elbow_angle > 155 and state_data['state'] == "contracted":
-        state_data['bicep_curl_count'] += 1
-        state_data['state'] = "extended"
-        feedback = "GOOD CURL"
-    if state_data['state'] == "extended" and elbow_angle < 145:
-        feedback = "EXTEND ARM FULLY"
+
+    if elbow_angle < 45:
+        if state_data['state'] == "up":
+            state_data['state'] = "down"
+            feedback = "GOOD SQUEEZE"
+    elif elbow_angle > 155:
+        if state_data['state'] == "down":
+            state_data['bicep_curl_count'] += 1
+            state_data['state'] = "up"
+            feedback = "GOOD REP!"
+    
+    if state_data['state'] == "up" and 50 < elbow_angle < 140:
+        feedback = "CURL ALL THE WAY"
     return state_data, feedback, elbow_angle
 
-# --- ADDED PUSHUP LOGIC ---
 def process_pushup(lm, state_data):
-    # Calculate elbow angles for both arms
-    l_angle = calculate_angle([lm[11].x, lm[11].y], [lm[13].x, lm[13].y], [lm[15].x, lm[15].y])
-    r_angle = calculate_angle([lm[12].x, lm[12].y], [lm[14].x, lm[14].y], [lm[16].x, lm[16].y])
-    elbow_angle = (l_angle + r_angle) / 2
-
-    # Calculate body angle to ensure plank position (straight body)
-    left_shoulder = [lm[11].x, lm[11].y]
-    left_hip = [lm[23].x, lm[23].y]
-    left_knee = [lm[25].x, lm[25].y]
-    body_angle = calculate_angle(left_shoulder, left_hip, left_knee)
-
-    # Additional checks for proper push-up position
-    # Body should be horizontal (shoulder and hip y-coordinates close)
-    body_horizontal = abs(left_shoulder[1] - left_hip[1]) < 0.05  # Threshold for horizontal body
-
-    # Wrists should be below shoulders (hands on ground)
-    left_wrist = [lm[15].x, lm[15].y]
-    right_wrist = [lm[16].x, lm[16].y]
-    wrists_below = left_wrist[1] > left_shoulder[1] and right_wrist[1] > left_shoulder[1]  # Using left shoulder as reference
-
+    l_elbow = calculate_angle([lm[11].x, lm[11].y], [lm[13].x, lm[13].y], [lm[15].x, lm[15].y])
+    r_elbow = calculate_angle([lm[12].x, lm[12].y], [lm[14].x, lm[14].y], [lm[16].x, lm[16].y])
+    elbow_angle = (l_elbow + r_elbow) / 2
+    
     feedback = ""
-    # Only count if body is in plank position, horizontal, and wrists below shoulders
-    if elbow_angle < 90 and state_data['state'] == "up" and body_angle > 150 and body_horizontal and wrists_below:
+    if elbow_angle < 90:
         state_data['down_counter'] += 1
-        state_data['up_counter'] = 0
-        if state_data['down_counter'] >= state_data['min_down_frames']:
+        if state_data['down_counter'] >= 5 and state_data['state'] == "up":
             state_data['state'] = "down"
             feedback = "GOOD DEPTH"
-    elif elbow_angle > 160 and state_data['state'] == "down" and body_angle > 150 and body_horizontal and wrists_below:
-        state_data['up_counter'] += 1
-        state_data['down_counter'] = 0
-        if state_data['up_counter'] >= state_data['min_up_frames']:
+    elif elbow_angle > 160:
+        if state_data['state'] == "down":
             state_data['pushup_count'] += 1
             state_data['state'] = "up"
-            feedback = "REP COMPLETE"
-    else:
+            feedback = "GOOD REP!"
         state_data['down_counter'] = 0
-        state_data['up_counter'] = 0
-    if not body_horizontal:
-        feedback = "Keep body horizontal"
-    elif not wrists_below:
-        feedback = "Place hands on ground"
-    elif body_angle <= 150:
-        feedback = "Get into plank position"
-    return state_data, feedback, {"Elbow": elbow_angle, "Body": body_angle}
+    
+    # Simple form check for plank
+    hip_angle = calculate_angle([lm[11].x, lm[11].y], [lm[23].x, lm[23].y], [lm[25].x, lm[25].y])
+    if hip_angle < 150:
+        feedback = "KEEP BACK STRAIGHT"
+        
+    return state_data, feedback, elbow_angle
