@@ -76,20 +76,24 @@ class VideoProcessor:
             self.engine.current_exercise = self.exercise_type
             state, feedback, _ = self.engine.process(lm)
             
-            # Get Current Count
+            # Get Current Count or Time
             ex = self.exercise_type
-            count = state.get('squat_count', 0) if ex == "Squats" else \
-                    state.get('bicep_curl_count', 0) if ex == "Bicep Curls" else \
-                    state.get('pushup_count', 0)
+            if ex == "Plank":
+                display_value = f"TIME: {state.get('plank_timer', 0.0):.1f}s"
+            else:
+                count = state.get('squat_count', 0) if ex == "Squats" else \
+                        state.get('bicep_curl_count', 0) if ex == "Bicep Curls" else \
+                        state.get('pushup_count', 0)
+                display_value = f"REPS: {count}"
 
             # Feedback Timer Logic (Steady UI)
             if feedback:
                 self.display_feedback = feedback
-                self.feedback_expiry = time.time() + 1.5 
+                self.feedback_expiry = time.time() + 1.5
 
             # --- RENDER HUD ---
-            # REPS (Top Left)
-            self.draw_ui_text(img, f"REPS: {count}", (30, 50), 0.9, (59, 130, 246), 2)
+            # REPS or TIME (Top Left)
+            self.draw_ui_text(img, display_value, (30, 50), 0.9, (59, 130, 246), 2)
 
             # FEEDBACK (Bottom Center)
             if time.time() < self.feedback_expiry:
@@ -112,7 +116,7 @@ pose_landmarker = vision.PoseLandmarker.create_from_options(
 
 # --- 5. MAIN UI LAYOUT ---
 st.title("🏋️ Cureocity Motion Engine")
-ex_choice = st.sidebar.selectbox("Select Exercise", ["Squats", "Bicep Curls", "Push-ups"])
+ex_choice = st.sidebar.selectbox("Select Exercise", ["Squats", "Bicep Curls", "Push-ups", "Plank"])
 current_engine.current_exercise = ex_choice
 
 col1, col2 = st.columns([3, 1])
