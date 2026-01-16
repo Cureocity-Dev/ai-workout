@@ -8,23 +8,35 @@ def calculate_angle(a, b, c):
     return np.degrees(np.arccos(np.clip(cos, -1, 1)))
 
 def process_squat(lm, state_data):
-    knee_angle = calculate_angle([lm[23].x, lm[23].y], [lm[25].x, lm[25].y], [lm[27].x, lm[27].y])
+    # Use both knees for more accurate detection
+    l_knee_angle = calculate_angle([lm[23].x, lm[23].y], [lm[25].x, lm[25].y], [lm[27].x, lm[27].y])
+    r_knee_angle = calculate_angle([lm[24].x, lm[24].y], [lm[26].x, lm[26].y], [lm[28].x, lm[28].y])
+    knee_angle = (l_knee_angle + r_knee_angle) / 2
     feedback = ""
-    
-    if knee_angle < 95:
+
+    # More lenient thresholds for better accuracy
+    if knee_angle < 110:  # Increased from 95 to 110 for more tolerance
         state_data['down_counter'] += 1
-        if state_data['down_counter'] >= 5 and state_data['state'] == "up":
+        if state_data['down_counter'] >= 3 and state_data['state'] == "up":  # Reduced frames from 5 to 3
             state_data['state'] = "down"
             feedback = "GOOD DEPTH"
-    elif knee_angle > 160:
-        if state_data['state'] == "down":
+    elif knee_angle > 150:  # Decreased from 160 to 150
+        state_data['up_counter'] += 1
+        if state_data['up_counter'] >= 3 and state_data['state'] == "down":  # Added up_counter for stability
             state_data['squat_count'] += 1
             state_data['state'] = "up"
             feedback = "GOOD REP!"
+            state_data['down_counter'] = 0
+            state_data['up_counter'] = 0
+    else:
         state_data['down_counter'] = 0
-    
-    if state_data['state'] == "up" and 100 < knee_angle < 140:
-        feedback = "LOWER YOUR HIPS"
+        state_data['up_counter'] = 0
+
+    # Improved feedback
+    if state_data['state'] == "up" and 120 < knee_angle < 140:
+        feedback = "LOWER YOUR HIPS MORE"
+    elif state_data['state'] == "down" and knee_angle > 120:
+        feedback = "STAND UP SLOWLY"
     return state_data, feedback, knee_angle
 
 def process_bicep(lm, state_data):

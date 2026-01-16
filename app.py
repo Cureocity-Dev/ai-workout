@@ -11,6 +11,13 @@ import urllib.request
 import time
 from exercise_engine import ExerciseEngine
 
+EXERCISES = {
+    "Squats": "assets/demos/squat.mp4",
+    "Bicep Curls": "assets/demos/bicep_curl.mp4",
+    "Push-ups": "assets/demos/pushup.mp4",
+    "Plank": "assets/demos/plank.mp4"
+}
+
 # --- 1. INITIALIZE SESSION STATE (MUST BE FIRST) ---
 if 'engine' not in st.session_state:
     st.session_state.engine = ExerciseEngine()
@@ -19,12 +26,106 @@ if 'engine' not in st.session_state:
 current_engine = st.session_state.engine
 
 # --- 2. UI CONFIGURATION ---
-st.set_page_config(page_title="Cureocity Motion Engine v4.0", layout="wide")
+st.set_page_config(page_title="Cureocity AI Trainer", layout="wide", page_icon="🏋️")
 st.markdown("""
 <style>
-    .stApp { background-color: #0b0e14; color: #ffffff; }
-    [data-testid="stSidebar"] { background-color: #10141d; border-right: 1px solid #3b82f6; }
-    h1 { color: #3b82f6; font-family: 'Helvetica Neue', sans-serif; font-weight: 700; }
+body {
+    background-color: #0f172a;
+    font-family: 'Inter', sans-serif;
+}
+.stApp {
+    background-color: #0f172a;
+    color: #e5e7eb;
+}
+[data-testid="stSidebar"] {
+    background-color: #111827;
+    border-right: 2px solid #22c55e;
+}
+h1, h2, h3 {
+    color: #e5e7eb;
+    font-weight: bold;
+}
+h1 {
+    font-size: 2.5rem;
+}
+h2, h3 {
+    font-size: 1.5rem;
+}
+.stButton>button {
+    background-color: #22c55e;
+    color: white;
+    border-radius: 12px;
+    padding: 0.75rem 1.5rem;
+    border: none;
+    font-weight: 500;
+    transition: all 0.3s ease;
+    box-shadow: 0 4px 6px rgba(34, 197, 94, 0.2);
+}
+.stButton>button:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 6px 12px rgba(34, 197, 94, 0.3);
+}
+.stMetric {
+    background-color: #111827;
+    border-radius: 12px;
+    padding: 1rem;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+    border: 1px solid #374151;
+}
+.stMetric > div > div:first-child {
+    color: #9ca3af;
+    font-size: 0.875rem;
+    font-weight: 500;
+}
+.stMetric > div > div:last-child {
+    color: #e5e7eb;
+    font-size: 1.5rem;
+    font-weight: 700;
+}
+.stVideo {
+    border-radius: 12px;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+    border: 2px solid #374151;
+}
+.panel {
+    background-color: #111827;
+    border-radius: 12px;
+    padding: 1rem;
+    margin-bottom: 1rem;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+}
+.demo-card {
+    background: linear-gradient(135deg, #111827 0%, #1f2937 100%);
+    border-radius: 16px;
+    padding: 16px;
+    box-shadow: 0 12px 30px rgba(0,0,0,0.4);
+    border: 1px solid #374151;
+    transition: all 0.3s ease;
+}
+.demo-card:hover {
+    transform: translateY(-5px);
+    box-shadow: 0 20px 40px rgba(0,0,0,0.5);
+}
+.demo-title {
+    font-size: 16px;
+    font-weight: 700;
+    color: #f3f4f6;
+    margin-bottom: 10px;
+    text-align: center;
+}
+.demo-description {
+    font-size: 12px;
+    color: #9ca3af;
+    margin-bottom: 10px;
+    text-align: center;
+}
+/* Control the actual video size */
+.demo-card video {
+    width: 100% !important;
+    max-height: 200px !important;
+    object-fit: contain !important;
+    border-radius: 12px;
+}
 </style>
 """, unsafe_allow_html=True)
 
@@ -115,26 +216,76 @@ pose_landmarker = vision.PoseLandmarker.create_from_options(
 )
 
 # --- 5. MAIN UI LAYOUT ---
-st.title("🏋️ Cureocity Motion Engine")
-ex_choice = st.sidebar.selectbox("Select Exercise", ["Squats", "Bicep Curls", "Push-ups", "Plank"])
-current_engine.current_exercise = ex_choice
+# Initialize selected exercise
+if 'selected_exercise' not in st.session_state:
+    st.session_state.selected_exercise = "Squats"
 
-col1, col2 = st.columns([3, 1])
+# Header
+st.markdown('<div class="panel"><h1 style="text-align: center; font-size: 2.5rem;">Cureocity AI Fitness Trainer</h1><p style="text-align: center; font-size: 1.2rem; color: #9ca3af;">Your personal AI-powered fitness companion</p></div>', unsafe_allow_html=True)
 
+# Exercise Selector
+col1, col2, col3, col4 = st.columns(4)
 with col1:
-    webrtc_streamer(
+    if st.button("Squat"):
+        st.session_state.selected_exercise = "Squats"
+        st.rerun()
+with col2:
+    if st.button("Bicep Curl"):
+        st.session_state.selected_exercise = "Bicep Curls"
+        st.rerun()
+with col3:
+    if st.button("Push-up"):
+        st.session_state.selected_exercise = "Push-ups"
+        st.rerun()
+with col4:
+    if st.button("Plank"):
+        st.session_state.selected_exercise = "Plank"
+        st.rerun()
+
+selected_exercise = st.session_state.selected_exercise
+current_engine.current_exercise = selected_exercise
+
+# Main Workout Panel
+left, right = st.columns([3,1])
+with left:
+    st.markdown('<div class="panel">', unsafe_allow_html=True)
+    webrtc_ctx = webrtc_streamer(
         key="motion-engine-v4",
         mode=WebRtcMode.SENDRECV,
-        video_processor_factory=lambda: VideoProcessor(pose_landmarker, current_engine, ex_choice),
+        video_processor_factory=lambda: VideoProcessor(pose_landmarker, current_engine, selected_exercise),
         media_stream_constraints={"video": {"height": 480}, "audio": False},
         async_processing=True,
     )
-
-with col2:
-    st.info(f"Targeting: {ex_choice}")
-    if st.button("🔄 Reset Counter"):
-        st.session_state.eng
-        ine = ExerciseEngine()
+    st.markdown('</div>', unsafe_allow_html=True)
+with right:
+    st.markdown('<div class="panel">', unsafe_allow_html=True)
+    st.metric("Current Exercise", selected_exercise)
+    if selected_exercise == "Plank":
+        timer = current_engine.state_data.get('plank_timer', 0.0)
+        st.metric("Timer", f"{timer:.1f}s")
+    else:
+        if selected_exercise == "Squats":
+            reps = current_engine.state_data.get('squat_count', 0)
+        elif selected_exercise == "Bicep Curls":
+            reps = current_engine.state_data.get('bicep_curl_count', 0)
+        elif selected_exercise == "Push-ups":
+            reps = current_engine.state_data.get('pushup_count', 0)
+        st.metric("Reps", reps)
+    st.metric("Feedback", "Good form!")  # Placeholder for feedback
+    if st.button("🔄 Reset"):
+        st.session_state.engine = ExerciseEngine()
         st.rerun()
+    st.markdown('</div>', unsafe_allow_html=True)
 
-st.caption("Cureocity | Clinical Motion Analysis v4.0")
+# Instruction Panel
+_, demo_col, _ = st.columns([1, 2, 1])
+with demo_col:
+    st.markdown(f"""
+    <div class="demo-card">
+        <div class="demo-title">AI Exercise Guide - {selected_exercise}</div>
+        <div class="demo-description">Watch the proper form for {selected_exercise.lower()} to maximize your workout effectiveness.</div>
+    """, unsafe_allow_html=True)
+
+    st.video(EXERCISES[selected_exercise])
+
+    st.markdown("</div>", unsafe_allow_html=True)
