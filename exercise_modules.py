@@ -53,6 +53,7 @@ def process_squat(lm, state_data, quality):
             if state_data['min_depth'] < 140:
                 state_data['squat_count'] += 1
                 feedback = "Partial Rep Counted - Go Lower"
+                print(f"[LOG] rep_completed exercise=squat rep={state_data['squat_count']} quality=0")
             state_data['rep_state'] = 'START'  # Reset
     elif state_data['rep_state'] == 'BOTTOM':
         if smoothed_angle < 100:
@@ -66,7 +67,9 @@ def process_squat(lm, state_data, quality):
         if smoothed_angle > 170:
             # Calculate depth_score for the completed rep
             depth_score = max(0, min(100, ((180 - state_data['min_depth']) / 90) * 100))
+            print(f"[LOG] quality_calculated exercise=squat quality={depth_score:.2f}")
             state_data['squat_count'] += 1  # Count all reps that reach ascending
+            print(f"[LOG] rep_completed exercise=squat rep={state_data['squat_count']} quality={depth_score:.2f}")
             if state_data['min_depth'] < 90:
                 feedback = "GOOD REP!"
             else:
@@ -80,6 +83,7 @@ def process_squat(lm, state_data, quality):
     if back_angle < 150:
         quality.penalize(10)
         feedback = "Keep your back straight"
+        print(f"[LOG] correction_triggered exercise=squat correction=back_straight")
 
     # Knee valgus detection: check if knees are inside ankles
     l_knee_valgus = lm[25].x < lm[27].x  # left knee x < left ankle x
@@ -88,6 +92,7 @@ def process_squat(lm, state_data, quality):
     if knee_valgus_detected:
         quality.penalize(15)
         feedback = "Knees collapsing inward"
+        print(f"[LOG] correction_triggered exercise=squat correction=knees_collapsing")
 
     return state_data, feedback, smoothed_angle, depth_score
 
@@ -135,6 +140,7 @@ def process_bicep(lm, state_data, quality):
             if state_data['min_angle'] < 100:
                 state_data['bicep_curl_count'] += 1
                 feedback = "PARTIAL REP - GO LOWER"
+                print(f"[LOG] rep_completed exercise=bicep_curl rep={state_data['bicep_curl_count']} quality=0")
             state_data['rep_state'] = 'START'
     elif state_data['rep_state'] == 'BOTTOM':
         if smoothed_angle < 45:
@@ -213,6 +219,7 @@ def process_pushup(lm, state_data, quality):
             if state_data['min_elbow_angle'] < 130:
                 state_data['pushup_count'] += 1
                 feedback = "PARTIAL REP - GO LOWER"
+                print(f"[LOG] rep_completed exercise=pushup rep={state_data['pushup_count']} quality=0")
             state_data['rep_state'] = 'START'
     elif state_data['rep_state'] == 'BOTTOM':
         if smoothed_angle < 90:
@@ -279,9 +286,11 @@ def process_plank(lm, state_data, quality):
     if hip_angle < 150:
         quality.penalize(10)
         feedback = "KEEP BACK STRAIGHT"
+        print(f"[LOG] correction_triggered exercise=plank correction=back_straight")
     elif elbow_angle > 120:
         quality.penalize(10)
         feedback = "GET ON YOUR FOREARMS"
+        print(f"[LOG] correction_triggered exercise=plank correction=get_on_forearms")
 
     return state_data, feedback, hip_angle, 0 # Return 0 for depth_score
 
