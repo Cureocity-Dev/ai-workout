@@ -9,7 +9,21 @@ import av
 import os
 import urllib.request
 import time
+import threading
 from exercise_engine import ExerciseEngine
+from user_awareness import user_in_frame, is_user_fully_visible
+
+# --- SHARED STATE FOR UI UPDATES ---
+lock = threading.Lock()
+# This dictionary is shared between the Streamlit main thread and the VideoProcessor thread.
+# It holds the latest data to be displayed in the UI.
+shared_state = {
+    "reps": 0,
+    "timer": 0.0,
+    "feedback": "Start your exercise!",
+    "quality_score": 100
+}
+
 
 EXERCISES = {
     "Squats": "assets/demos/squat.mp4",
@@ -131,14 +145,20 @@ h2, h3 {
 
 # --- 3. VIDEO PROCESSOR WITH CLEAN UI ---
 class VideoProcessor:
-    def __init__(self, pose_landmarker, engine, exercise_type):
+    def __init__(self, pose_landmarker, engine, exercise_type, lock, shared_state):
         self.pose_landmarker = pose_landmarker
         self.engine = engine
         self.exercise_type = exercise_type
+        self.lock = lock
+        self.shared_state = shared_state
         self.prev_pts = None
-        self.alpha = 0.15 
+        self.alpha = 0.15
         self.display_feedback = ""
         self.feedback_expiry = 0
+        # Multi-person tracking
+        self.locked_person_id = None
+        self.hip_history = {}  # person_id: list of (x,y) hip midpoints
+        self.max_history = 10
 
     def draw_ui_text(self, img, text, pos, font_scale, color, thickness):
         # Draw shadow (black) for high contrast
@@ -158,8 +178,73 @@ class VideoProcessor:
         results = self.pose_landmarker.detect(mp_image)
 
         if results.pose_landmarks:
-            lm = results.pose_landmarks[0]
-            
+            # Multi-person selection logic
+            candidates = []
+            current_person_ids = set()
+
+            for idx, lm in enumerate(results.pose_landmarks):
+                # Calculate bounding box
+                x_coords = [l.x for l in lm]
+                y_coords = [l.y for l in lm]
+                bbox_width = max(x_coords) - min(x_coords)
+                bbox_height = max(y_coords) - min(y_coords)
+                bbox_area = bbox_width * bbox_height
+
+                # Calculate hip midpoint (avg of left/right hip: landmarks 23,24)
+                hip_x = (lm[23].x + lm[24].x) / 2
+                hip_y = (lm[23].y + lm[24].y) / 2
+
+                # Track hip history
+                person_id = idx  # Simple ID based on index, could be improved
+                current_person_ids.add(person_id)
+                if person_id not in self.hip_history:
+                    self.hip_history[person_id] = []
+                self.hip_history[person_id].append((hip_x, hip_y))
+                if len(self.hip_history[person_id]) > self.max_history:
+                    self.hip_history[person_id].pop(0)
+
+                # Calculate movement variance (lower is more stable)
+                if len(self.hip_history[person_id]) >= 3:
+                    hip_positions = np.array(self.hip_history[person_id])
+                    variance = np.var(hip_positions, axis=0).mean()
+                else:
+                    variance = float('inf')  # High variance for new/short tracks
+
+                candidates.append({
+                    'id': person_id,
+                    'landmarks': lm,
+                    'bbox_area': bbox_area,
+                    'variance': variance,
+                    'hip': (hip_x, hip_y)
+                })
+
+            # Select best person
+            if candidates:
+                # Prefer locked person if present and still in frame
+                if self.locked_person_id is not None and self.locked_person_id in current_person_ids:
+                    selected = next(c for c in candidates if c['id'] == self.locked_person_id)
+                else:
+                    # Sort by bbox_area desc, then variance asc
+                    candidates.sort(key=lambda c: (-c['bbox_area'], c['variance']))
+                    selected = candidates[0]
+                    self.locked_person_id = selected['id']
+
+                lm = selected['landmarks']
+
+                # Clean up absent persons
+                absent_ids = set(self.hip_history.keys()) - current_person_ids
+                for pid in absent_ids:
+                    del self.hip_history[pid]
+                if self.locked_person_id not in current_person_ids:
+                    self.locked_person_id = None
+
+            if not is_user_fully_visible(lm):
+                feedback_line1 = "Please stand back. Full body not visible."
+                feedback_line2 = "Try stepping back a couple of steps."
+                self.draw_ui_text(img, feedback_line1, (30, 60), 0.7, (0, 165, 255), 2)
+                self.draw_ui_text(img, feedback_line2, (30, 90), 0.7, (0, 165, 255), 2)
+                return av.VideoFrame.from_ndarray(img, format="bgr24")
+
             # --- EMA STABILIZATION ---
             curr_pts = np.array([[l.x * w, l.y * h] for l in lm])
             if self.prev_pts is None: self.prev_pts = curr_pts
@@ -175,8 +260,23 @@ class VideoProcessor:
 
             # --- ENGINE PROCESSING ---
             self.engine.current_exercise = self.exercise_type
-            state, feedback, _ = self.engine.process(lm)
-            
+            state, feedback, _, quality_score = self.engine.process(lm)
+
+            # --- UPDATE SHARED STATE FOR MAIN UI ---
+            with self.lock:
+                self.shared_state["quality_score"] = quality_score
+                if self.exercise_type == "Plank":
+                    self.shared_state["timer"] = state.get('plank_timer', 0.0)
+                else:
+                    if self.exercise_type == "Squats":
+                        self.shared_state["reps"] = state.get('squat_count', 0)
+                    elif self.exercise_type == "Bicep Curls":
+                        self.shared_state["reps"] = state.get('bicep_curl_count', 0)
+                    elif self.exercise_type == "Push-ups":
+                        self.shared_state["reps"] = state.get('pushup_count', 0)
+                if feedback and any(x in feedback for x in ["GOOD", "COMPLETE", "Up", "Down"]):
+                    self.shared_state["feedback"] = feedback
+
             # Get Current Count or Time
             ex = self.exercise_type
             if ex == "Plank":
@@ -195,6 +295,13 @@ class VideoProcessor:
             # --- RENDER HUD ---
             # REPS or TIME (Top Left)
             self.draw_ui_text(img, display_value, (30, 50), 0.9, (59, 130, 246), 2)
+
+            # QUALITY SCORE (Below REPS/TIME)
+            if ex == "Plank":
+                quality_display = f"FORM: {quality_score}/100"
+            else:
+                quality_display = f"Rep Quality: {quality_score:.0f}%"
+            self.draw_ui_text(img, quality_display, (30, 80), 0.7, (0, 255, 0) if quality_score > 80 else (0, 165, 255), 2)
 
             # FEEDBACK (Bottom Center)
             if time.time() < self.feedback_expiry:
@@ -224,58 +331,97 @@ if 'selected_exercise' not in st.session_state:
 st.markdown('<div class="panel"><h1 style="text-align: center; font-size: 2.5rem;">Cureocity AI Fitness Trainer</h1><p style="text-align: center; font-size: 1.2rem; color: #9ca3af;">Your personal AI-powered fitness companion</p></div>', unsafe_allow_html=True)
 
 # Exercise Selector
+def reset_state():
+    st.session_state.engine = ExerciseEngine()
+    with lock:
+        shared_state["reps"] = 0
+        shared_state["timer"] = 0.0
+        shared_state["feedback"] = "Start your exercise!"
+        shared_state["quality_score"] = 100
+
 col1, col2, col3, col4 = st.columns(4)
 with col1:
     if st.button("Squat"):
         st.session_state.selected_exercise = "Squats"
+        reset_state()
         st.rerun()
 with col2:
     if st.button("Bicep Curl"):
         st.session_state.selected_exercise = "Bicep Curls"
+        reset_state()
         st.rerun()
 with col3:
     if st.button("Push-up"):
         st.session_state.selected_exercise = "Push-ups"
+        reset_state()
         st.rerun()
 with col4:
     if st.button("Plank"):
         st.session_state.selected_exercise = "Plank"
+        reset_state()
         st.rerun()
 
 selected_exercise = st.session_state.selected_exercise
 current_engine.current_exercise = selected_exercise
 
 # Main Workout Panel
-left, right = st.columns([3,1])
+left, right = st.columns([3, 1])
 with left:
     st.markdown('<div class="panel">', unsafe_allow_html=True)
     webrtc_ctx = webrtc_streamer(
         key="motion-engine-v4",
         mode=WebRtcMode.SENDRECV,
-        video_processor_factory=lambda: VideoProcessor(pose_landmarker, current_engine, selected_exercise),
+        video_processor_factory=lambda: VideoProcessor(pose_landmarker, current_engine, selected_exercise, lock, shared_state),
         media_stream_constraints={"video": {"height": 480}, "audio": False},
         async_processing=True,
     )
     st.markdown('</div>', unsafe_allow_html=True)
+
 with right:
     st.markdown('<div class="panel">', unsafe_allow_html=True)
-    st.metric("Current Exercise", selected_exercise)
+    exercise_placeholder = st.empty()
+    metric_placeholder = st.empty()
+    feedback_placeholder = st.empty()
+    quality_placeholder = st.empty()
+
+    # Set initial values
+    exercise_placeholder.metric("Current Exercise", selected_exercise)
     if selected_exercise == "Plank":
-        timer = current_engine.state_data.get('plank_timer', 0.0)
-        st.metric("Timer", f"{timer:.1f}s")
+        metric_placeholder.metric("Timer", f"{shared_state['timer']:.1f}s")
     else:
-        if selected_exercise == "Squats":
-            reps = current_engine.state_data.get('squat_count', 0)
-        elif selected_exercise == "Bicep Curls":
-            reps = current_engine.state_data.get('bicep_curl_count', 0)
-        elif selected_exercise == "Push-ups":
-            reps = current_engine.state_data.get('pushup_count', 0)
-        st.metric("Reps", reps)
-    st.metric("Feedback", "Good form!")  # Placeholder for feedback
+        metric_placeholder.metric("Reps", shared_state['reps'])
+    feedback_placeholder.metric("Feedback", shared_state['feedback'])
+    # quality_placeholder.metric("Form Score", f"{shared_state['quality_score']}/100")
+
+
     if st.button("🔄 Reset"):
-        st.session_state.engine = ExerciseEngine()
+        reset_state()
         st.rerun()
     st.markdown('</div>', unsafe_allow_html=True)
+
+# Live UI update loop
+if webrtc_ctx.state.playing:
+    # exercise_placeholder.metric("Current Exercise", selected_exercise)
+    while True:
+        with lock:
+            reps = shared_state["reps"]
+            timer = shared_state["timer"]
+            feedback = shared_state["feedback"]
+            quality_score = shared_state["quality_score"]
+
+        exercise_placeholder.metric("Current Exercise", selected_exercise)
+        if selected_exercise == "Plank":
+            metric_placeholder.metric("Timer", f"{timer:.1f}s")
+            quality_placeholder.metric("Form Score", f"{quality_score}/100")
+        else:
+            metric_placeholder.metric("Reps", reps)
+            quality_placeholder.metric("Rep Quality", f"{quality_score:.0f}%")
+
+        feedback_placeholder.metric("Feedback", feedback)
+
+        time.sleep(0.1)
+else:
+    st.write("Click START to begin!")
 
 # Instruction Panel
 _, demo_col, _ = st.columns([1, 2, 1])
