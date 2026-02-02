@@ -12,6 +12,9 @@ import time
 import threading
 from exercise_engine import ExerciseEngine
 from user_awareness import user_in_frame, is_user_fully_visible
+from phase3_logger import WorkoutLogger
+
+logger = WorkoutLogger()
 
 # --- SHARED STATE FOR UI UPDATES ---
 lock = threading.Lock()
@@ -152,13 +155,17 @@ class VideoProcessor:
         self.lock = lock
         self.shared_state = shared_state
         self.prev_pts = None
-        self.alpha = 0.15
+        self.alpha = 0.08  # EMA smoothing factor
         self.display_feedback = ""
         self.feedback_expiry = 0
         # Multi-person tracking
         self.locked_person_id = None
         self.hip_history = {}  # person_id: list of (x,y) hip midpoints
         self.max_history = 10
+        self.rep_start_time = None
+        self.last_rep_count = 0
+        self.last_rep_quality = 100
+
 
     def draw_ui_text(self, img, text, pos, font_scale, color, thickness):
         # Draw shadow (black) for high contrast
@@ -261,10 +268,15 @@ class VideoProcessor:
             # --- ENGINE PROCESSING ---
             self.engine.current_exercise = self.exercise_type
             state, feedback, _, quality_score = self.engine.process(lm)
+            # ---------------- PHASE 3: REP START TRACKING ----------------
+            if feedback and any(x in feedback for x in ["Down", "Lowering", "Start"]):
+                if self.rep_start_time is None:
+                    self.rep_start_time = time.time()
+
 
             # --- UPDATE SHARED STATE FOR MAIN UI ---
             with self.lock:
-                self.shared_state["quality_score"] = quality_score
+              #  self.shared_state["quality_score"] = quality_score
                 if self.exercise_type == "Plank":
                     self.shared_state["timer"] = state.get('plank_timer', 0.0)
                 else:
@@ -276,6 +288,41 @@ class VideoProcessor:
                         self.shared_state["reps"] = state.get('pushup_count', 0)
                 if feedback and any(x in feedback for x in ["GOOD", "COMPLETE", "Up", "Down"]):
                     self.shared_state["feedback"] = feedback
+                # ---------------- PHASE 3: REP COMPLETION & LOGGING ----------------
+                current_reps = self.shared_state.get("reps", 0)
+
+                if current_reps > self.last_rep_count:
+                    rep_end_time = time.time()
+
+                    if self.rep_start_time:
+                        rep_duration = rep_end_time - self.rep_start_time
+                    else:
+                        rep_duration = 1.5  # fallback safe value
+
+                    min_angle = state.get("min_angle", 0)
+                    max_angle = state.get("max_angle", 0)
+
+                    authenticity_flag = not (rep_duration < 0.4 or rep_duration > 8.0)
+                    self.last_rep_quality = quality_score
+
+
+                    logger.log_rep(
+                        exercise=self.exercise_type,
+                        rep_number=current_reps,
+                        rep_duration=rep_duration,
+                        min_angle=min_angle,
+                        max_angle=max_angle,
+                        quality_score=quality_score,
+                        in_frame_confidence=1.0,
+                        authenticity_flag=authenticity_flag
+                    )
+
+                    self.last_rep_count = current_reps
+                    self.rep_start_time = None
+                    self.shared_state["quality_score"] = self.last_rep_quality
+
+
+
 
             # Get Current Count or Time
             ex = self.exercise_type
@@ -423,7 +470,7 @@ if webrtc_ctx.state.playing:
 else:
     st.write("Click START to begin!")
 
-# Instruction Panel
+# Instruction Panel and Demo Video
 _, demo_col, _ = st.columns([1, 2, 1])
 with demo_col:
     st.markdown(f"""
