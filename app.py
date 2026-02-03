@@ -4,6 +4,7 @@ import numpy as np
 import mediapipe as mp
 from mediapipe.tasks import python
 from mediapipe.tasks.python import vision
+from mediapipe.python.solutions import selfie_segmentation as mp_selfie_segmentation
 from streamlit_webrtc import webrtc_streamer, WebRtcMode
 import av
 import os
@@ -165,6 +166,8 @@ class VideoProcessor:
         self.rep_start_time = None
         self.last_rep_count = 0
         self.last_rep_quality = 100
+        # Initialize Selfie Segmentation for dual-stream pipeline
+        self.selfie_segmentation = solutions.selfie_segmentation.SelfieSegmentation(model_selection=1)
 
 
     def draw_ui_text(self, img, text, pos, font_scale, color, thickness):
@@ -178,9 +181,18 @@ class VideoProcessor:
         img = cv2.flip(img, 1)
         h, w = img.shape[:2]
 
-        # Deep copy to prevent buffer corruption (Green Screen fix)
-        ai_img = np.copy(img)
-        ai_img = cv2.cvtColor(ai_img, cv2.COLOR_BGR2RGB)
+        # Dual-stream pipeline: Use Selfie Segmentation for better pose estimation
+        # Process with Selfie Segmentation to create binary mask
+        seg_img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+        seg_results = self.selfie_segmentation.process(seg_img)
+        mask = seg_results.segmentation_mask
+
+        # Create segmented_frame with black background
+        segmented_frame = np.zeros_like(img)
+        segmented_frame[mask > 0.5] = img[mask > 0.5]
+
+        # Use segmented_frame for pose detection to improve tracking integrity
+        ai_img = cv2.cvtColor(segmented_frame, cv2.COLOR_BGR2RGB)
         mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=ai_img)
         results = self.pose_landmarker.detect(mp_image)
 

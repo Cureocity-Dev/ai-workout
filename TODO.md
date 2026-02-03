@@ -1,20 +1,9 @@
-# TODO: Add Quality Score Feature
+# TODO: Refactor VideoProcessor.recv for Dual-Stream Pipeline with Selfie Segmentation
 
-## Step 1: Modify exercise_modules.py
-- [ ] Update process_squat to calculate and return depth_score based on min_depth
-- [ ] Update process_bicep to calculate and return depth_score based on min_angle
-- [ ] Update process_pushup to calculate and return depth_score based on min_elbow_angle
-- [ ] Update process_plank to return depth_score=0
-
-## Step 2: Update ExerciseEngine.process
-- [x] Modify process method to calculate rep_quality = (depth_score + alignment_score) / 2 for rep exercises
-- [x] Keep alignment_score for Plank
-
-## Step 3: Update app.py display
-- [x] Change display to "Rep Quality: score%" for rep exercises
-- [x] Keep "FORM: score/100" for Plank
-
-## Step 4: Test the implementation
-- [x] Run the app and verify the quality score displays correctly
-- [x] Fixed bug where quality score was always 50% - now only updates when rep is completed
-- [x] Fixed bug where partial reps were not counting - now counts partial reps that went low enough
+- [x] Add import for MediaPipe Selfie Segmentation in app.py
+- [x] Initialize Selfie Segmentation in VideoProcessor.__init__
+- [x] Modify recv function to process frame with Selfie Segmentation
+- [x] Create segmented_frame by applying mask (background black)
+- [x] Pass segmented_frame to pose_landmarker.detect for pose estimation
+- [x] Overlay skeleton landmarks and drawing onto original raw img
+- [x] Ensure final output shows original img with overlays, no segmentation mask
