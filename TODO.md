@@ -1,9 +1,8 @@
-# TODO: Refactor VideoProcessor.recv for Dual-Stream Pipeline with Selfie Segmentation
+# TODO: Fix Rep Counting and UI Display
 
-- [x] Add import for MediaPipe Selfie Segmentation in app.py
-- [x] Initialize Selfie Segmentation in VideoProcessor.__init__
-- [x] Modify recv function to process frame with Selfie Segmentation
-- [x] Create segmented_frame by applying mask (background black)
-- [x] Pass segmented_frame to pose_landmarker.detect for pose estimation
-- [x] Overlay skeleton landmarks and drawing onto original raw img
-- [x] Ensure final output shows original img with overlays, no segmentation mask
+## Tasks
+- [x] Add logging for rep completions in exercise_modules.py using WorkoutLogger
+- [x] Modify app.py UI to use st.empty placeholders for real-time updates
+- [x] Update VideoProcessor to refresh UI placeholders after each frame
+- [x] Pass logger instance to VideoProcessor for logging
+- [x] Test the changes to ensure reps count and display correctly
