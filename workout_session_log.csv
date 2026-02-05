@@ -1,3 +1,4 @@
 timestamp,exercise,rep_number,rep_duration_sec,min_joint_angle,max_joint_angle,quality_score,in_frame_confidence,authenticity_flag
 41.42,Squats,1,1.5,0,0,0,1.0,True
 54.54,Squats,2,1.5,0,0,0,1.0,True
+16.14,Squats,1,1.5,97.5,180,100,1.0,True
