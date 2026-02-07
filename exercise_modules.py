@@ -9,23 +9,19 @@ def calculate_angle(a, b, c):
     return np.degrees(np.arccos(np.clip(cos, -1.0, 1.0)))
 
 def process_squat(lm, state, quality, logger=None):
-    # Hip: 24, Knee: 26, Ankle: 28
     angle = calculate_angle(lm[24], lm[26], lm[28])
     state['angle_history'].append(angle)
     smooth_angle = np.mean(state['angle_history'])
     
-    rep_complete = 0
+    rep_complete, feedback = 0, "Stand straight"
 
-    # 1. START -> DOWN (User starts bending)
     if state['rep_state'] == 'START':
         if smooth_angle < 140:
             state['rep_state'] = 'DOWN'
             state['min_depth'] = smooth_angle
+            state['rep_start_time'] = time.time()
             feedback = "Lowering..."
-        else:
-            feedback = "Stand straight"
-
-    # 2. DOWN -> UP (User hits target depth and locks into the rise)
+    
     elif state['rep_state'] == 'DOWN':
         state['min_depth'] = min(state['min_depth'], smooth_angle)
         if smooth_angle < 100:
@@ -34,80 +30,76 @@ def process_squat(lm, state, quality, logger=None):
         else:
             feedback = "Go lower"
 
-    # 3. UP -> START (User rising to finish)
     elif state['rep_state'] == 'UP':
         if smooth_angle > 160:
+            duration = time.time() - state.get('rep_start_time', time.time())
+            state['last_rep_duration'] = duration
+            
+            # --- DYNAMIC QUALITY LOGIC ---
+            # If min_depth > 105, they didn't go deep enough.
+            current_quality = 100 if state['min_depth'] < 105 else 60
+            
             state['squat_count'] += 1
             state['rep_state'] = 'START'
-            feedback = "REP COMPLETE!"
-            rep_complete = 100
-            if logger:
-                logger.log_rep("Squats", state['squat_count'], 1.0, state['min_depth'], 180, quality.score, 1.0, True)
+            feedback = "REP COMPLETE!" if current_quality == 100 else "SHALLOW REP!"
+            rep_complete = current_quality # Return the actual score
         else:
-            feedback = "Rising... keep going"
+            feedback = "Rising..."
 
     return state, feedback, smooth_angle, rep_complete
 
 def process_bicep(lm, state, quality, logger=None):
-    # Shoulder: 12, Elbow: 14, Wrist: 16
     angle = calculate_angle(lm[12], lm[14], lm[16])
     state['angle_history'].append(angle)
     smooth_angle = np.mean(state['angle_history'])
-    
-    # We initialize feedback based on the current state so it doesn't "flicker"
-    feedback = "Curl up"
-    depth_score = 0
+    rep_complete, feedback = 0, "Curl up"
 
     if state['rep_state'] == 'START':
         if smooth_angle > 160:
             state['rep_state'] = 'ACTION'
-            feedback = "Starting curl..."
-        else:
-            feedback = "Straighten arm"
-
+            state['rep_start_time'] = time.time()
     elif state['rep_state'] == 'ACTION':
-        if smooth_angle < 60: # Threshold for the squeeze
+        if smooth_angle < 60:
             state['rep_state'] = 'FINISH'
-            feedback = "Great squeeze! Lower down."
-        else:
-            feedback = "Curl higher"
-
     elif state['rep_state'] == 'FINISH':
-        if smooth_angle > 160: # Threshold for the completion
+        if smooth_angle > 160:
+            state['last_rep_duration'] = time.time() - state.get('rep_start_time', time.time())
             state['bicep_curl_count'] += 1
             state['rep_state'] = 'START'
             feedback = "CURL COMPLETE!"
-            depth_score = 100
-            if logger:
-                logger.log_rep("Bicep Curls", state['bicep_curl_count'], 1.0, smooth_angle, angle, quality.score, 1.0, True)
-        else:
-            feedback = "Lowering... almost there"
-
-    return state, feedback, smooth_angle, depth_score
+            rep_complete = 100
+    return state, feedback, smooth_angle, rep_complete
 
 def process_pushup(lm, state, quality, logger=None):
     angle = calculate_angle(lm[12], lm[14], lm[16])
-    feedback, depth_score = "Push up", 0
+    state['angle_history'].append(angle)
+    smooth_angle = np.mean(state['angle_history'])
+    rep_complete, feedback = 0, "Lower chest"
 
-    if state['rep_state'] == 'START' and angle > 160:
-        state['rep_state'], feedback = 'ACTION', "Ready! Lower down."
-    elif state['rep_state'] == 'ACTION' and angle < 90:
-        state['rep_state'], feedback = 'FINISH', "Good depth! Push up."
-    elif state['rep_state'] == 'FINISH' and angle > 160:
+    if state['rep_state'] == 'START' and smooth_angle > 160:
+        state['rep_state'] = 'ACTION'
+        state['rep_start_time'] = time.time()
+    elif state['rep_state'] == 'ACTION' and smooth_angle < 90:
+        state['rep_state'] = 'FINISH'
+    elif state['rep_state'] == 'FINISH' and smooth_angle > 160:
+        state['last_rep_duration'] = time.time() - state.get('rep_start_time', time.time())
         state['pushup_count'] += 1
-        state['rep_state'], feedback, depth_score = 'START', "PUSH-UP COMPLETE!", 100
-        if logger: logger.log_rep("Push-ups", state['pushup_count'], 1.0, angle, angle, quality.score, 1.0, True)
-    return state, feedback, angle, depth_score
+        state['rep_state'] = 'START'
+        feedback = "PUSHUP COMPLETE!"
+        rep_complete = 100
+    return state, feedback, smooth_angle, rep_complete
 
-def process_plank(lm, state, quality):
-    alignment = calculate_angle(lm[12], lm[24], lm[28]) # Shoulder, Hip, Ankle
-    feedback = "Hold steady"
-    if 170 < alignment < 190:
+def process_plank(lm, state, quality, logger=None):
+    alignment = calculate_angle(lm[12], lm[24], lm[28])
+    rep_complete, feedback = 0, "Align back"
+    
+    if 165 < alignment < 195:
         if state['plank_start'] is None: state['plank_start'] = time.time()
         state['plank_timer'] = time.time() - state['plank_start']
-        feedback = "Holding strong"
+        feedback = "Hold steady"
     else:
-        state['plank_start'] = None
-        feedback = "Fix back alignment"
-        quality.penalize(5)
-    return state, feedback, alignment, 0
+        if state['plank_start'] is not None:
+            state['last_rep_duration'] = time.time() - state['plank_start']
+            rep_complete = 50 
+            state['plank_start'] = None
+    return state, feedback, alignment, rep_complete
