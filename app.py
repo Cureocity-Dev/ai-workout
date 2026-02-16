@@ -8,6 +8,13 @@ from mediapipe.tasks.python import vision
 from streamlit_webrtc import webrtc_streamer, WebRtcMode
 import av, os, time, threading, urllib.request
 
+def is_user_fully_visible(landmarks):
+    """Check if all landmarks are visible within the frame."""
+    for lm in landmarks:
+        if lm.x < 0 or lm.x > 1 or lm.y < 0 or lm.y > 1:
+            return False
+    return True
+
 # --- 1. Custom Module Imports ---
 from exercise_engine import ExerciseEngine
 from privacy_module import PrivacyEngine
@@ -43,7 +50,9 @@ st.set_page_config(page_title="Cureocity AI Trainer Pro", layout="wide", page_ic
 
 # --- 4. Global Setup & Model Download ---
 lock = threading.Lock()
-shared_state = {"reps": 0, "timer": 0.0, "feedback": "Ready", "quality": 100}
+if 'shared_state' not in st.session_state:
+    st.session_state.shared_state = {"reps": 0, "timer": 0.0, "feedback": "Ready", "quality": 100}
+shared_state = st.session_state.shared_state
 
 # Local Video Database (Ensure these .mp4 files are in your project folder)
 DEMO_VIDEOS = {
@@ -53,7 +62,7 @@ DEMO_VIDEOS = {
     "Plank": "plank.mp4"
 }
 
-# Pose Landmarker Setup
+# Ensure Model Exists
 MODEL_PATH = "pose_landmarker.task"
 if not os.path.exists(MODEL_PATH):
     urllib.request.urlretrieve(
@@ -61,64 +70,295 @@ if not os.path.exists(MODEL_PATH):
         MODEL_PATH
     )
 
-pose_landmarker = vision.PoseLandmarker.create_from_options(
-    vision.PoseLandmarkerOptions(
-        base_options=python.BaseOptions(model_asset_path=MODEL_PATH),
-        running_mode=vision.RunningMode.VIDEO
-    )
-)
-
-# --- 5. Video Processing Class ---
+# --- VIDEO PROCESSOR WITH CLEAN UI ---
 class VideoProcessor:
-    def __init__(self, landmarker, engine, ex_type, lock, shared):
-        self.landmarker = landmarker
+    def __init__(self, model_path, engine, ex_type, lock, shared):
+        # Initialize PoseLandmarker INSIDE the class to ensure thread safety
+        base_options = python.BaseOptions(model_asset_path=model_path)
+        options = vision.PoseLandmarkerOptions(
+            base_options=base_options,
+            running_mode=vision.RunningMode.VIDEO
+        )
+        self.pose_landmarker = vision.PoseLandmarker.create_from_options(options)
+        
         self.engine = engine
-        self.ex_type = ex_type
+        self.exercise_type = ex_type
         self.lock = lock
-        self.shared = shared
-        self.privacy_engine = PrivacyEngine()
+        self.shared_state = shared
+        self.prev_pts = None
+        self.alpha = 0.08  # EMA smoothing factor
+        self.display_feedback = ""
+        self.feedback_expiry = 0
+        # Multi-person tracking
+        self.locked_person_id = None
+        self.hip_history = {}  # person_id: list of (x,y) hip midpoints
+        self.max_history = 10
+        self.rep_start_time = None
+        self.last_rep_count = 0
+        self.last_rep_quality = 100
+
+        self.frame_count = 0
+        self.last_results = None
+
+    def draw_ui_text(self, img, text, pos, font_scale, color, thickness):
+        # Draw shadow (black) for high contrast
+        cv2.putText(img, text, (pos[0]+2, pos[1]+2), cv2.FONT_HERSHEY_DUPLEX, font_scale, (0, 0, 0), thickness+1, cv2.LINE_AA)
+        # Draw main text
+        cv2.putText(img, text, pos, cv2.FONT_HERSHEY_DUPLEX, font_scale, color, thickness, cv2.LINE_AA)
 
     def recv(self, frame):
-        img = cv2.flip(frame.to_ndarray(format="bgr24"), 1)
+        try:
+            self.frame_count += 1
+            img = frame.to_ndarray(format="bgr24")
+            img = cv2.flip(img, 1)
+            h, w = img.shape[:2]
+
+            # Use original image for pose detection
+            if self.frame_count % 3 == 0:  # Process every 3rd frame to reduce lag
+                try:
+                    ai_img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+                    mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=ai_img)
+                    timestamp_ms = int(time.time() * 1000)
+                    self.last_results = self.pose_landmarker.detect_for_video(mp_image, timestamp_ms)
+                except Exception as e:
+                    print(f"MediaPipe Detection Error: {e}")
+                    # Keep using last results if detection fails
+            
+            results = self.last_results
+
+            if results and results.pose_landmarks:
+                # Multi-person selection logic
+                candidates = []
+                current_person_ids = set()
+
+                for idx, lm in enumerate(results.pose_landmarks):
+                    # Calculate bounding box
+                    x_coords = [l.x for l in lm]
+                    y_coords = [l.y for l in lm]
+                    bbox_width = max(x_coords) - min(x_coords)
+                    bbox_height = max(y_coords) - min(y_coords)
+                    bbox_area = bbox_width * bbox_height
+
+                    # Calculate hip midpoint (avg of left/right hip: landmarks 23,24)
+                    hip_x = (lm[23].x + lm[24].x) / 2
+                    hip_y = (lm[23].y + lm[24].y) / 2
+
+                    # Track hip history
+                    person_id = idx  # Simple ID based on index, could be improved
+                    current_person_ids.add(person_id)
+                    if person_id not in self.hip_history:
+                        self.hip_history[person_id] = []
+                    self.hip_history[person_id].append((hip_x, hip_y))
+                    if len(self.hip_history[person_id]) > self.max_history:
+                        self.hip_history[person_id].pop(0)
+
+                    # Calculate movement variance (lower is more stable)
+                    if len(self.hip_history[person_id]) >= 3:
+                        hip_positions = np.array(self.hip_history[person_id])
+                        variance = np.var(hip_positions, axis=0).mean()
+                    else:
+                        variance = float('inf')  # High variance for new/short tracks
+
+                    candidates.append({
+                        'id': person_id,
+                        'landmarks': lm,
+                        'bbox_area': bbox_area,
+                        'variance': variance,
+                        'hip': (hip_x, hip_y)
+                    })
+
+                # Select best person
+                if candidates:
+                    # Prefer locked person if present and still in frame
+                    if self.locked_person_id is not None and self.locked_person_id in current_person_ids:
+                        try:
+                            selected = next(c for c in candidates if c['id'] == self.locked_person_id)
+                        except:
+                            selected = candidates[0]
+                            self.locked_person_id = selected['id']
+                    else:
+                        # Sort by bbox_area desc, then variance asc
+                        candidates.sort(key=lambda c: (-c['bbox_area'], c['variance']))
+                        selected = candidates[0]
+                        self.locked_person_id = selected['id']
+
+                    lm = selected['landmarks']
+
+                    # Clean up absent persons
+                    absent_ids = set(self.hip_history.keys()) - current_person_ids
+                    for pid in absent_ids:
+                        del self.hip_history[pid]
+                    if self.locked_person_id not in current_person_ids:
+                        self.locked_person_id = None
+                else:
+                    lm = None # Should not happen if results.pose_landmarks is true but just in case
+                
+                if lm:
+                    if not is_user_fully_visible(lm):
+                        feedback_line1 = "Stand back. Body not fully visible."
+                        self.draw_ui_text(img, feedback_line1, (30, 60), 0.6, (0, 0, 255), 1)
+                        # Continue processing anyway so reps can count if mostly visible
+
+
+                    # --- EMA STABILIZATION ---
+                    curr_pts = np.array([[l.x * w, l.y * h] for l in lm])
+                    if self.prev_pts is None: self.prev_pts = curr_pts
+                    else: self.prev_pts = (1 - self.alpha) * self.prev_pts + self.alpha * curr_pts
+                    pts = self.prev_pts.astype(int)
+
+                    # Minimalist Skeleton (Only draw visible parts)
+                    conn = [(11,13), (13,15), (12,14), (14,16), (23,25), (25,27), (24,26), (26,28), (11,12), (23,24)]
+                    for s, e in conn:
+                        if lm[s].visibility > 0.5 and lm[e].visibility > 0.5:
+                            cv2.line(img, (pts[s][0], pts[s][1]), (pts[e][0], pts[e][1]), (255, 255, 255), 2)
+                    for i, p in enumerate(pts[11:29]):
+                        if lm[i+11].visibility > 0.5:
+                            cv2.circle(img, (p[0], p[1]), 3, (255, 255, 0), -1)
+
+                    # --- ENGINE PROCESSING ---
+                    self.engine.current_exercise = self.exercise_type
+                    try:
+                        state, feedback, angle, quality_score = self.engine.process(lm)
+                    except Exception as e:
+                        print(f"WebRTC Engine Error: {e}")
+                        state, feedback, angle, quality_score = {}, "Error", 0, 0
+
+                    # ---------------- PHASE 3: REP START TRACKING ----------------
+                    if feedback and any(x in feedback for x in ["Down", "Lowering", "Start"]):
+                        if self.rep_start_time is None:
+                            self.rep_start_time = time.time()
+
+                    # --- UPDATE SHARED STATE FOR MAIN UI ---
+                    with self.lock:
+                        if self.exercise_type == "Plank":
+                            self.shared_state["timer"] = state.get('plank_timer', 0.0)
+                        else:
+                            if self.exercise_type == "Squats":
+                                self.shared_state["reps"] = state.get('squat_count', 0)
+                            elif self.exercise_type == "Bicep Curls":
+                                self.shared_state["reps"] = state.get('bicep_curl_count', 0)
+                            elif self.exercise_type == "Push-ups":
+                                self.shared_state["reps"] = state.get('pushup_count', 0)
+                        
+                        # Update feedback if present
+                        if feedback:
+                             self.shared_state["feedback"] = feedback
+                        
+                        # ---------------- PHASE 3: REP COMPLETION & LOGGING ----------------
+                        current_reps = self.shared_state.get("reps", 0)
+
+                        if current_reps > self.last_rep_count:
+                            rep_end_time = time.time()
+
+                            if self.rep_start_time:
+                                rep_duration = rep_end_time - self.rep_start_time
+                            else:
+                                rep_duration = 1.5  # fallback safe value
+
+                            min_angle = state.get("min_angle", 0)
+                            max_angle = state.get("max_angle", 0)
+
+                            authenticity_flag = not (rep_duration < 0.4 or rep_duration > 8.0)
+                            self.last_rep_quality = quality_score
+                            
+                            label = "Expert"
+                            if quality_score < 50: label = "Cheated"
+                            elif quality_score < 85: label = "Partial"
+                            
+                            if self.engine.logger:
+                                try:
+                                    self.engine.logger.log_ml_rep(
+                                        lm, 
+                                        label,
+                                        self.exercise_type,
+                                        current_reps,
+                                        rep_duration,
+                                        state.get("min_angle", 0),
+                                        state.get("max_angle", 0),
+                                        quality_score,
+                                        1.0,
+                                        authenticity_flag
+                                    )
+                                except Exception as lg_err:
+                                    print(f"Logging Error: {lg_err}")
+                                
+                            self.last_rep_count = current_reps
+                            self.rep_start_time = None
+                            self.shared_state["quality_score"] = self.last_rep_quality
+            else:
+                self.prev_pts = None # Reset smoothing if pose lost
+                state = {} # Ensure local vars are defined
+                angle = 0
+                quality_score = 0
+                feedback = ""
+
+            # Get Current Count or Time
+            ex = self.exercise_type
+            if ex == "Plank":
+                display_value = f"TIME: {state.get('plank_timer', 0.0):.1f}s" if state else "TIME: 0.0s"
+            else:
+                if state:
+                    count = state.get('squat_count', 0) if ex == "Squats" else \
+                            state.get('bicep_curl_count', 0) if ex == "Bicep Curls" else \
+                            state.get('pushup_count', 0)
+                else:
+                    count = 0
+                display_value = f"REPS: {count}"
+
+            # Feedback Timer Logic (Steady UI)
+            if feedback:
+                self.display_feedback = feedback
+                self.feedback_expiry = time.time() + 1.5
+
+            # --- RENDER HUD ---
+            # REPS or TIME (Top Left)
+            self.draw_ui_text(img, display_value, (30, 50), 0.9, (59, 130, 246), 2)
+
+            # QUALITY SCORE (Below REPS/TIME)
+            if ex == "Plank":
+                quality_display = f"FORM: {quality_score}/100" if state else "FORM: 100/100"
+            else:
+                q_val = quality_score if state else 100
+                quality_display = f"Rep Quality: {q_val:.0f}%"
+            self.draw_ui_text(img, quality_display, (30, 80), 0.7, (0, 255, 0) if q_val > 80 else (0, 165, 255), 2)
+
+            # FEEDBACK (Bottom Center)
+            if time.time() < self.feedback_expiry:
+                # Color code: Green for "GOOD/COMPLETE", Orange for Errors
+                f_color = (0, 255, 0) if any(x in self.display_feedback for x in ["GOOD", "COMPLETE"]) else (0, 165, 255)
+                # Ensure width 'w' is available or use default
+                t_size = cv2.getTextSize(self.display_feedback, cv2.FONT_HERSHEY_DUPLEX, 0.7, 2)[0]
+                text_x = max(10, (w - t_size[0]) // 2)
+                self.draw_ui_text(img, self.display_feedback, (text_x, h - 35), 0.7, f_color, 2)
+
+            # --- DEBUG OVERLAY ---
+            # Show live angle and state for debugging rep counting issues
+            # We get 'angle' from engine but app.py only returns state, feedback, angle, score
+            if state:
+                angle_val = angle
+                rep_state = state.get('rep_state', 'UNK')
+            else:
+                angle_val = 0
+                rep_state = 'UNK'
+                
+            debug_txt = f"Angle: {angle_val:.1f} | State: {rep_state}"
+            self.draw_ui_text(img, debug_txt, (10, h - 10), 0.5, (200, 200, 200), 1)
+
+            return av.VideoFrame.from_ndarray(img, format="bgr24")
         
-        # Privacy Background Removal
-        clean_ai_img = self.privacy_engine.get_isolated_user(img)
-        mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=cv2.cvtColor(clean_ai_img, cv2.COLOR_BGR2RGB))
-        results = self.landmarker.detect_for_video(mp_image, int(time.time() * 1000))
+        except Exception as e:
+            # Fatal error handling
+            print(f"WebRTC Recv Error: {e}")
+            return frame
 
-        if results.pose_landmarks:
-            lm = results.pose_landmarks[0]
-            
-            # AI Engine Logic
-            self.engine.current_exercise = self.ex_type
-            state, feedback, angle, quality = self.engine.process(lm)
-            
-            # Map the correct count for the UI and ML Logger
-            count = state.get('squat_count', 0) if self.ex_type == "Squats" else \
-                    state.get('bicep_curl_count', 0) if self.ex_type == "Bicep Curls" else \
-                    state.get('pushup_count', 0) if self.ex_type == "Push-ups" else 0
-            
-            # ML Data Collection Trigger
-            # Runs only when a rep is completed (quality > 0 is our signal from modules)
-            if "COMPLETE" in feedback and quality > 0:
-                rep_duration = state.get('last_rep_duration', 1.0)
-                self.engine.logger.log_ml_rep(
-                    lm, self.ex_type, count, rep_duration,
-                    state.get('min_depth', angle), 180.0,
-                    quality, 0.98, True
-                )
-            
-            # Update UI Shared State
-            with self.lock:
-                self.shared["timer"] = state.get('plank_timer', 0.0) if self.ex_type == "Plank" else 0
-                self.shared["reps"] = count if self.ex_type != "Plank" else 0
-                self.shared["feedback"], self.shared["quality"] = feedback, quality
 
-        return av.VideoFrame.from_ndarray(img, format="bgr24")
+# --- 5. MAIN UI LAYOUT ---
+# Initialize selected exercise
+if 'selected_exercise' not in st.session_state:
+    st.session_state.selected_exercise = "Squats"
 
-# --- 6. User Interface ---
-st.title("🏋️ AI Fitness Pro: Phase 4")
-st.markdown("---")
+# Header
+st.markdown('<div class="panel"><h1 style="text-align: center; font-size: 2.5rem;">Cureocity AI Fitness Trainer</h1><p style="text-align: center; font-size: 1.2rem; color: #9ca3af;">Your personal AI-powered fitness companion</p></div>', unsafe_allow_html=True)
 
 # Exercise Selection
 cols = st.columns(4)
@@ -127,22 +367,135 @@ for i, ex in enumerate(DEMO_VIDEOS.keys()):
         st.session_state.selected_exercise = ex
         st.rerun()
 
+st.sidebar.markdown("---")
+use_native = st.sidebar.checkbox("Run in Native Window (Fastest)", value=False, help="Uses a separate window for zero lag. Press 'q' in that window to quit.")
+
 left, right = st.columns([3, 1])
 active_ex = st.session_state.selected_exercise
 
-with left:
-    # Safety Check: only load WebRTC if the engine is ready in state
-    if st.session_state.get('engine_ready'):
-        webrtc_ctx = webrtc_streamer(
-            key=f"coach-{active_ex}",
-            mode=WebRtcMode.SENDRECV,
-            video_processor_factory=lambda: VideoProcessor(
-                pose_landmarker, engine, active_ex, lock, shared_state
-            ),
-            async_processing=True
-        )
-    else:
-        st.info("🔄 Initializing AI Engine... Please wait.")
+if use_native:
+    with left:
+        st.info("📷 Native Window Running... Check your taskbar if hidden.")
+        st.warning("Press 'q' inside the camera window to stop.")
+        
+        stop_button = st.button("Stop Native Camera")
+        
+        if st.button("Start Native Camera"):
+            cap = cv2.VideoCapture(0)
+            
+            # Re-init engine for local session
+            local_engine = ExerciseEngine(logger=None)
+            local_engine.current_exercise = active_ex
+            
+            # Load local landmarker for native mode
+            # Initialize Native Landmarker
+            base_options = python.BaseOptions(model_asset_path=MODEL_PATH)
+            options = vision.PoseLandmarkerOptions(
+                base_options=base_options,
+                running_mode=vision.RunningMode.VIDEO
+            )
+            native_landmarker = vision.PoseLandmarker.create_from_options(options)
+
+            st_frame = st.empty()
+            
+            frame_idx = 0
+            while cap.isOpened():
+                try:
+                    ret, frame = cap.read()
+                    if not ret: break
+                    
+                    frame_idx += 1
+                    
+                    # Flip for mirror effect
+                    img = cv2.flip(frame, 1)
+                    
+                    # Skip detection every other frame for performance
+                    if frame_idx % 2 != 0:
+                        cv2.imshow("Trainer Native - Press 'q' to Quit", img)
+                        if cv2.waitKey(1) & 0xFF == ord('q'): break
+                        time.sleep(0.01)
+                        continue
+
+                    h, w = img.shape[:2]
+                    
+                    # AI Processing
+                    try:
+                        ai_img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+                        mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=ai_img)
+                        timestamp_native = int(time.time() * 1000)
+                        results = native_landmarker.detect_for_video(mp_image, timestamp_native)
+                    except Exception as ai_err:
+                        print(f"AI Detection Error: {ai_err}")
+                        continue
+                    
+                    display_txt = "Ready"
+                    
+                    if results.pose_landmarks:
+                        lm = results.pose_landmarks[0]
+                        
+                        # Draw Skeleton (Only if visible)
+                        points = []
+                        for l in lm:
+                            points.append((int(l.x * w), int(l.y * h)))
+                        
+                        conn = [(11,13), (13,15), (12,14), (14,16), (23,25), (25,27), (24,26), (26,28), (11,12), (23,24)]
+                        for s, e in conn:
+                            if lm[s].visibility > 0.5 and lm[e].visibility > 0.5:
+                                cv2.line(img, points[s], points[e], (255, 255, 255), 2)
+                        
+                        # Engine
+                        local_engine.current_exercise = active_ex
+                        try:
+                            state, feedback, angle, progress = local_engine.process(lm)
+                            display_txt = f"{feedback} | {int(angle)} deg"
+                            
+                            # Progress Bar
+                            cv2.rectangle(img, (50, 100), (50, 400), (200, 200, 200), 2)
+                            bar_h = int(300 * (progress / 100))
+                            cv2.rectangle(img, (50, 400 - bar_h), (50, 400), (0, 255, 0), -1)
+                            
+                        except Exception as e:
+                            print(f"Engine Logic Error: {e}")
+                            display_txt = "Engine Error"
+                    
+                    # UI Text
+                    cv2.putText(img, display_txt, (30, h - 30), cv2.FONT_HERSHEY_DUPLEX, 0.8, (0, 255, 255), 2)
+                    
+                    try:
+                        cv2.imshow("Trainer Native - Press 'q' to Quit", img)
+                        if cv2.waitKey(1) & 0xFF == ord('q'):
+                            break
+                    except:
+                        # Fallback
+                        st_frame.image(img, channels="BGR")
+                    
+                    # Yield to UI
+                    time.sleep(0.01)
+
+                except Exception as loop_crash:
+                    print(f"Native Loop Crash: {loop_crash}")
+                    time.sleep(0.5)
+            
+            cap.release()
+            cv2.destroyAllWindows()
+            native_landmarker.close()
+
+else:
+    with left:
+        # Safety Check: only load WebRTC if the engine is ready in state
+        if st.session_state.get('engine_ready'):
+            webrtc_ctx = webrtc_streamer(
+                key=f"coach-{active_ex}",
+                mode=WebRtcMode.SENDRECV,
+                rtc_configuration={"iceServers": [{"urls": ["stun:stun.l.google.com:19302"]}]},
+                media_stream_constraints={"video": True, "audio": False},
+                video_processor_factory=lambda: VideoProcessor(
+                    MODEL_PATH, engine, active_ex, lock, shared_state
+                ),
+                async_processing=True
+            )
+        else:
+            st.info("🔄 Initializing AI Engine... Please wait.")
 
 with right:
     st.subheader(f"Demo: {active_ex}")
@@ -154,17 +507,7 @@ with right:
         st.error(f"Missing: {v_file}")
     
     st.markdown("---")
-    rep_met = st.metric("Timer" if active_ex == "Plank" else "Reps", "0")
-    qual_met = st.metric("Form Quality", "100%")
-    feed_txt = st.empty()
-
-# 7. UI Update Loop
-if webrtc_ctx and webrtc_ctx.state.playing:
-    while True:
-        with lock:
-            r, t, f, q = shared_state["reps"], shared_state["timer"], shared_state["feedback"], shared_state["quality"]
-        
-        rep_met.metric("Timer" if active_ex == "Plank" else "Reps", f"{t:.1f}s" if active_ex == "Plank" else r)
-        qual_met.metric("Form Quality", f"{q:.0f}%")
-        feed_txt.markdown(f"**Coach:** {f}")
-        time.sleep(0.1)
+    if not use_native:
+        rep_met = st.metric("Timer" if active_ex == "Plank" else "Reps", "0")
+        qual_met = st.metric("Progress", "0%")
+        feed_txt = st.empty()
