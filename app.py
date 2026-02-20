@@ -8,10 +8,11 @@ from mediapipe.tasks.python import vision
 from streamlit_webrtc import webrtc_streamer, WebRtcMode
 import av, os, time, threading, urllib.request
 
+# --- STEP 1: INITIALIZE STATE BEFORE WIDGETS ---
 if "participant_id" not in st.session_state:
-    st.session_state.participant_id = "Tester_01"
+    st.session_state["participant_id"] = "Tester_01"
 if "engine_ready" not in st.session_state:
-    st.session_state.engine_ready = False
+    st.session_state["engine_ready"] = False
 
 st.set_page_config(page_title="Cureocity AI Trainer Pro", layout="wide", page_icon="🏋️")
 
@@ -62,10 +63,9 @@ class TextToSpeech:
                     except Exception as e:
                         print(f"TTS Error: {e}")
                 self.queue.task_done()
-        except Exception as e:
+        except Exception:
             engine = None
             st.session_state.engine_ready = False
-            print(f"TTS Init Error: {e}")
 
     def speak(self, text):
         current_time = time.time()
@@ -111,7 +111,6 @@ if 'engine' not in st.session_state or st.session_state.get('participant_id') !=
         st.session_state.engine = engine
         engine_ready = True
         st.session_state['engine_ready'] = True
-        st.session_state['participant_id'] = participant_id
     except Exception as e:
         st.error(f"Critical Error: Could not initialize engine. {e}")
         st.stop()
