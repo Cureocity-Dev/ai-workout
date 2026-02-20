@@ -8,6 +8,8 @@ from mediapipe.tasks.python import vision
 from streamlit_webrtc import webrtc_streamer, WebRtcMode
 import av, os, time, threading, urllib.request
 
+st.set_page_config(page_title="Cureocity AI Trainer Pro", layout="wide", page_icon="🏋️")
+
 def is_user_fully_visible(landmarks):
     """Check if all landmarks are visible within the frame."""
     for lm in landmarks:
@@ -19,22 +21,89 @@ def is_user_fully_visible(landmarks):
 from exercise_engine import ExerciseEngine
 from privacy_module import PrivacyEngine
 from ml_dataset_builder import MLDatasetBuilder
+import pyttsx3
+import queue
+from collections import deque, Counter
+
+# --- TTS ENGINE (Thread-Safe) ---
+class TextToSpeech:
+    def __init__(self):
+        self.queue = queue.Queue()
+        self.worker = threading.Thread(target=self._process_queue, daemon=True)
+        self.worker.start()
+        self.last_spoken = ""
+        self.last_time = 0
+        self.cooldown = 4.0 # Seconds between SAME message (Longer to avoid nagging)
+        self.min_interval = 0.5 # Seconds between ANY message (Short for instant reaction)
+
+    def _process_queue(self):
+        try:
+            # Initialize engine in the worker thread to avoid COM issues
+            import pythoncom
+            import win32com.client
+            pythoncom.CoInitialize()
+            
+            # Use SAPI.SpVoice directly for robust Windows TTS
+            speaker = win32com.client.Dispatch("SAPI.SpVoice")
+            speaker.Rate = 2 # Faster speed
+            
+            while True:
+                text = self.queue.get()
+                if text:
+                    try:
+                        speaker.Speak(text)
+                    except Exception as e:
+                        print(f"TTS Error: {e}")
+                self.queue.task_done()
+        except Exception as e:
+             print(f"TTS Init Error: {e}")
+
+    def speak(self, text):
+        current_time = time.time()
+        
+        # 1. Global Rate Limit: Don't speak too often (calm trainer)
+        if current_time - self.last_time < self.min_interval:
+            return
+
+        # 2. Debounce: Don't repeat the EXACT same message too soon (handled by min_interval mainly, but kept for logic)
+        if text == self.last_spoken and (current_time - self.last_time < self.cooldown):
+            return
+        
+        self.last_spoken = text
+        self.last_time = current_time
+        
+        # 3. Queue Clearing: Remove old pending messages so we only hear the NEWEST feedback
+        with self.queue.mutex:
+            self.queue.queue.clear()
+            
+        self.queue.put(text)
+
+# Initialize Global TTS Singleton
+@st.cache_resource
+def get_tts_engine():
+    return TextToSpeech()
+
+tts_engine = get_tts_engine()
 
 # Global variables for engine to work without session state
 global engine, engine_ready
 engine = None
 engine_ready = False
 
+st.sidebar.markdown("### Participant Logging")
+participant_id = st.sidebar.text_input("Participant ID", value="Tester_01")
+
 # --- 2. FORCED INITIALIZATION (The "Ready Guard") ---
 # This block prevents the AttributeError by ensuring 'engine' exists before the UI loads.
-if 'engine' not in st.session_state:
+if 'engine' not in st.session_state or st.session_state.get('participant_id') != participant_id:
     try:
         # Initialize the ML logger and the Exercise Engine once per session
-        ml_logger = MLDatasetBuilder("cureocity_ml_dataset.csv")
+        ml_logger = MLDatasetBuilder(participant_id=participant_id)
         engine = ExerciseEngine(logger=ml_logger)
         st.session_state.engine = engine
         engine_ready = True
         st.session_state['engine_ready'] = True
+        st.session_state['participant_id'] = participant_id
     except Exception as e:
         st.error(f"Critical Error: Could not initialize engine. {e}")
         st.stop()
@@ -46,7 +115,7 @@ if 'selected_exercise' not in st.session_state:
     st.session_state.selected_exercise = "Squats"
 
 # --- 3. Page Configuration ---
-st.set_page_config(page_title="Cureocity AI Trainer Pro", layout="wide", page_icon="🏋️")
+# (Moved to top)
 
 # --- 4. Global Setup & Model Download ---
 lock = threading.Lock()
@@ -56,10 +125,10 @@ shared_state = st.session_state.shared_state
 
 # Local Video Database (Ensure these .mp4 files are in your project folder)
 DEMO_VIDEOS = {
-    "Squats": "squat.mp4",
-    "Bicep Curls": "bicep_curl.mp4",
-    "Push-ups": "pushup.mp4",
-    "Plank": "plank.mp4"
+    "Squats": "assets/demos/squat.mp4",
+    "Bicep Curls": "assets/demos/bicep_curl.mp4",
+    "Push-ups": "assets/demos/pushup.mp4",
+    "Plank": "assets/demos/plank.mp4"
 }
 
 # Ensure Model Exists
@@ -86,9 +155,10 @@ class VideoProcessor:
         self.lock = lock
         self.shared_state = shared
         self.prev_pts = None
-        self.alpha = 0.08  # EMA smoothing factor
+        self.alpha = 0.5  # Increased for less lag
         self.display_feedback = ""
         self.feedback_expiry = 0
+        self.feedback_buffer = deque(maxlen=3) # Short history for faster response
         # Multi-person tracking
         self.locked_person_id = None
         self.hip_history = {}  # person_id: list of (x,y) hip midpoints
@@ -114,7 +184,7 @@ class VideoProcessor:
             h, w = img.shape[:2]
 
             # Use original image for pose detection
-            if self.frame_count % 3 == 0:  # Process every 3rd frame to reduce lag
+            if self.frame_count % 2 == 0:  # Process every 2nd frame for better tracking
                 try:
                     ai_img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
                     mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=ai_img)
@@ -227,6 +297,14 @@ class VideoProcessor:
                     if feedback and any(x in feedback for x in ["Down", "Lowering", "Start"]):
                         if self.rep_start_time is None:
                             self.rep_start_time = time.time()
+                    
+                    # --- STABILIZE FEEDBACK ---
+                    self.feedback_buffer.append(feedback)
+                    # Find most common feedback in buffer
+                    if self.feedback_buffer:
+                        stable_feedback = Counter(self.feedback_buffer).most_common(1)[0][0]
+                    else:
+                        stable_feedback = ""
 
                     # --- UPDATE SHARED STATE FOR MAIN UI ---
                     with self.lock:
@@ -241,8 +319,10 @@ class VideoProcessor:
                                 self.shared_state["reps"] = state.get('pushup_count', 0)
                         
                         # Update feedback if present
-                        if feedback:
-                             self.shared_state["feedback"] = feedback
+                        if stable_feedback:
+                             self.shared_state["feedback"] = stable_feedback
+                        else:
+                             self.shared_state["feedback"] = ""
                         
                         # ---------------- PHASE 3: REP COMPLETION & LOGGING ----------------
                         current_reps = self.shared_state.get("reps", 0)
@@ -290,7 +370,7 @@ class VideoProcessor:
                 state = {} # Ensure local vars are defined
                 angle = 0
                 quality_score = 0
-                feedback = ""
+                stable_feedback = ""
 
             # Get Current Count or Time
             ex = self.exercise_type
@@ -306,9 +386,9 @@ class VideoProcessor:
                 display_value = f"REPS: {count}"
 
             # Feedback Timer Logic (Steady UI)
-            if feedback:
-                self.display_feedback = feedback
-                self.feedback_expiry = time.time() + 1.5
+            if stable_feedback:
+                self.display_feedback = stable_feedback
+                self.feedback_expiry = time.time() + 2.0 # Show slightly longer
 
             # --- RENDER HUD ---
             # REPS or TIME (Top Left)
@@ -323,6 +403,13 @@ class VideoProcessor:
             self.draw_ui_text(img, quality_display, (30, 80), 0.7, (0, 255, 0) if q_val > 80 else (0, 165, 255), 2)
 
             # FEEDBACK (Bottom Center)
+            if stable_feedback:
+                # Trigger TTS
+                try:
+                    tts_engine.speak(stable_feedback)
+                except:
+                    pass
+            
             if time.time() < self.feedback_expiry:
                 # Color code: Green for "GOOD/COMPLETE", Orange for Errors
                 f_color = (0, 255, 0) if any(x in self.display_feedback for x in ["GOOD", "COMPLETE"]) else (0, 165, 255)
@@ -369,6 +456,24 @@ for i, ex in enumerate(DEMO_VIDEOS.keys()):
 
 st.sidebar.markdown("---")
 use_native = st.sidebar.checkbox("Run in Native Window (Fastest)", value=False, help="Uses a separate window for zero lag. Press 'q' in that window to quit.")
+
+with st.sidebar.expander("Instructions"):
+    st.markdown("""
+    **Lighting:** Test in both bright and low-light conditions.
+    * **Form Variation:** Perform both "Expert" ($>105^{\circ}$) and "Partial" reps to help the AI learn the difference. 
+    * **Voice Test:** Keep volume up to test the Voice Feedback System cues.
+    """)
+
+if 'engine' in st.session_state and hasattr(st.session_state.engine, 'logger') and st.session_state.engine.logger:
+    csv_path = st.session_state.engine.logger.filename
+    if os.path.exists(csv_path):
+        with open(csv_path, "rb") as f:
+            st.sidebar.download_button(
+                label="Download Session CSV",
+                data=f,
+                file_name=os.path.basename(csv_path),
+                mime="text/csv"
+            )
 
 left, right = st.columns([3, 1])
 active_ex = st.session_state.selected_exercise
@@ -508,6 +613,39 @@ with right:
     
     st.markdown("---")
     if not use_native:
-        rep_met = st.metric("Timer" if active_ex == "Plank" else "Reps", "0")
-        qual_met = st.metric("Progress", "0%")
-        feed_txt = st.empty()
+        # Create placeholders for live updates
+        rep_placeholder = st.empty()
+        qual_placeholder = st.empty()
+        feed_placeholder = st.empty()
+        
+        # Verify if WebRTC context is available and active
+        if 'webrtc_ctx' in locals() and webrtc_ctx.state.playing:
+            while webrtc_ctx.state.playing:
+                # Access shared state safely
+                with lock:
+                    curr_reps = shared_state.get("reps", 0)
+                    curr_timer = shared_state.get("timer", 0.0)
+                    curr_quality = shared_state.get("quality_score", 100) 
+                    curr_feedback = shared_state.get("feedback", "")
+                
+                # Update UI
+                if active_ex == "Plank":
+                    rep_placeholder.metric("Timer", f"{curr_timer:.1f}s")
+                else:
+                    rep_placeholder.metric("Reps", f"{curr_reps}")
+                
+                qual_placeholder.metric("Rep Quality", f"{curr_quality:.0f}%")
+                
+                if curr_feedback:
+                    feed_placeholder.info(f"{curr_feedback}")
+                else:
+                    feed_placeholder.empty()
+
+                time.sleep(0.1) # Update rate 10Hz
+        else:
+             # Static initial display if not playing
+             if active_ex == "Plank":
+                 rep_placeholder.metric("Timer", "0.0s")
+             else:
+                 rep_placeholder.metric("Reps", "0")
+             qual_placeholder.metric("Rep Quality", "0%")

@@ -4,8 +4,12 @@ import time
 from phase3_logger import WorkoutLogger
 
 class MLDatasetBuilder(WorkoutLogger):
-    def __init__(self, filename="cureocity_ml_dataset.csv"):
+    def __init__(self, participant_id="Tester_01"):
+        os.makedirs("harvested_data", exist_ok=True)
+        timestamp = int(time.time())
+        filename = f"harvested_data/{participant_id}_{timestamp}.csv"
         super().__init__(filename)
+        self.filename = filename
         self.landmark_headers = []
         for i in range(33):
             self.landmark_headers.extend([f"lm{i}_x", f"lm{i}_y", f"lm{i}_z", f"lm{i}_v"])

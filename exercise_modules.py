@@ -139,9 +139,12 @@ def process_squat(lm, state_data, quality, logger=None):
     if reps > state_data.get('squat_count', 0):
         # Rep Completed - Check Quality
         final_depth = state_data.get('min_depth', 180)
-        if final_depth > 110:
-            quality.penalize(30) # Shallow Rep
-            fb = "Rep Counted (Go Lower!)"
+        if final_depth > 120:
+            quality.penalize(50) # Cheated (Barely squatted)
+            fb = "Too Shallow! (Cheated)"
+        elif final_depth > 105:
+            quality.penalize(20) # Partial
+            fb = "Go Deeper!"
         state_data['min_depth'] = 180
     
     state_data['squat_count'] = reps
@@ -188,7 +191,9 @@ def process_pushup(lm, state_data, quality, logger=None):
     
     if reps > state_data.get('pushup_count', 0):
         min_ang = state_data.get('min_pushup_angle', 90)
-        if min_ang > 100:
+        if min_ang > 120:
+             quality.penalize(50)
+        elif min_ang > 100:
             quality.penalize(20)
         state_data['min_pushup_angle'] = 180
 

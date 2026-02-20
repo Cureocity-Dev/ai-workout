@@ -1,5 +1,0 @@
-- We built a working AI fitness engine
-- Current demo proves technical feasibility
-- Next step is product-grade architecture
-- Our system can evolve similar to Sency Motion SDK
-- Cureocity can own full in-house AI pipeline
