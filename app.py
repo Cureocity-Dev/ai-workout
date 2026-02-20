@@ -8,6 +8,11 @@ from mediapipe.tasks.python import vision
 from streamlit_webrtc import webrtc_streamer, WebRtcMode
 import av, os, time, threading, urllib.request
 
+if "participant_id" not in st.session_state:
+    st.session_state.participant_id = "Tester_01"
+if "engine_ready" not in st.session_state:
+    st.session_state.engine_ready = False
+
 st.set_page_config(page_title="Cureocity AI Trainer Pro", layout="wide", page_icon="🏋️")
 
 def is_user_fully_visible(landmarks):
@@ -38,10 +43,12 @@ class TextToSpeech:
 
     def _process_queue(self):
         try:
-            # Initialize engine in the worker thread to avoid COM issues
+            import pyttsx3
             import pythoncom
             import win32com.client
             pythoncom.CoInitialize()
+            engine = pyttsx3.init()
+            st.session_state.engine_ready = True
             
             # Use SAPI.SpVoice directly for robust Windows TTS
             speaker = win32com.client.Dispatch("SAPI.SpVoice")
@@ -56,7 +63,9 @@ class TextToSpeech:
                         print(f"TTS Error: {e}")
                 self.queue.task_done()
         except Exception as e:
-             print(f"TTS Init Error: {e}")
+            engine = None
+            st.session_state.engine_ready = False
+            print(f"TTS Init Error: {e}")
 
     def speak(self, text):
         current_time = time.time()
@@ -90,8 +99,7 @@ global engine, engine_ready
 engine = None
 engine_ready = False
 
-st.sidebar.markdown("### Participant Logging")
-participant_id = st.sidebar.text_input("Participant ID", value="Tester_01")
+participant_id = st.sidebar.text_input("Participant ID", key="participant_id")
 
 # --- 2. FORCED INITIALIZATION (The "Ready Guard") ---
 # This block prevents the AttributeError by ensuring 'engine' exists before the UI loads.
@@ -607,7 +615,7 @@ with right:
     # Display your local demo video
     v_file = DEMO_VIDEOS.get(active_ex)
     if os.path.exists(v_file):
-        st.video(v_file)
+        st.sidebar.video(v_file)
     else:
         st.error(f"Missing: {v_file}")
     
