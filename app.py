@@ -145,8 +145,19 @@ if not os.path.exists(MODEL_PATH):
     )
 
 # --- VIDEO PROCESSOR WITH CLEAN UI ---
-class VideoProcessor:
-    def __init__(self, model_path, engine, ex_type, lock, shared):
+def video_frame_callback(frame: av.VideoFrame) -> av.VideoFrame:
+    # Bare-bones framework for the callback
+    try:
+        img = frame.to_ndarray(format="bgr24")
+        img = cv2.flip(img, 1)
+        
+        # Engine processing logic will need to be adapted or simplified
+        # For a nuclear reset, just returning the flipped frame is safest
+        
+        return av.VideoFrame.from_ndarray(img, format="bgr24")
+    except Exception as e:
+        print(f"WebRTC Recv Error: {e}")
+        return frame
         # Initialize PoseLandmarker INSIDE the class to ensure thread safety
         base_options = python.BaseOptions(model_asset_path=model_path)
         options = vision.PoseLandmarkerOptions(
@@ -592,17 +603,10 @@ if use_native:
 
 else:
     with left:
-        RTC_CONFIGURATION = {
-            "iceServers": [{"urls": ["stun:stun.l.google.com:19302"]}],
-            "iceTransportPolicy": "all"
-        }
-        webrtc_ctx = webrtc_streamer(
-            key="workout-pose",
-            video_processor_factory=lambda: VideoProcessor(
-                MODEL_PATH, engine, active_ex, lock, shared_state
-            ),
-            rtc_configuration=RTC_CONFIGURATION,
-            async_processing=True
+        webrtc_streamer(
+            key="simple-camera",
+            video_frame_callback=video_frame_callback,
+            media_stream_constraints={"video": True, "audio": False}
         )
 
 with right:
@@ -614,16 +618,10 @@ with right:
     else:
         st.error(f"Missing: {v_file}")
     
-    st.markdown("---")
-    if not use_native:
-        # Create placeholders for live updates
-        rep_placeholder = st.empty()
-        qual_placeholder = st.empty()
-        feed_placeholder = st.empty()
-        
-        # Verify if WebRTC context is available and active
-        if 'webrtc_ctx' in locals() and webrtc_ctx.state.playing:
-            while webrtc_ctx.state.playing:
+        # The simple video_frame_callback doesn't update shared_state, 
+        # but we keep this loop for native mode or future logic
+        if not use_native:
+            while True:
                 # Access shared state safely
                 with lock:
                     curr_reps = shared_state.get("reps", 0)
