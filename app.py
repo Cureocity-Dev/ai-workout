@@ -592,13 +592,17 @@ if use_native:
 
 else:
     with left:
-        RTC_CONFIG = {"iceServers": [{"urls": ["stun:stun.l.google.com:19302"]}]}
+        RTC_CONFIGURATION = {
+            "iceServers": [{"urls": ["stun:stun.l.google.com:19302"]}],
+            "iceTransportPolicy": "all"
+        }
         webrtc_ctx = webrtc_streamer(
             key="workout-pose",
             video_processor_factory=lambda: VideoProcessor(
                 MODEL_PATH, engine, active_ex, lock, shared_state
             ),
-            rtc_configuration=RTC_CONFIG
+            rtc_configuration=RTC_CONFIGURATION,
+            async_processing=True
         )
 
 with right:
