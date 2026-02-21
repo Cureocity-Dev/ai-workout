@@ -2,3 +2,4 @@ streamlit
 streamlit-webrtc
 mediapipe
 opencv-python-headless
+pyttsx3

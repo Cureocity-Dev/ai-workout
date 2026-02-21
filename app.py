@@ -23,7 +23,12 @@ def is_user_fully_visible(landmarks):
 from exercise_engine import ExerciseEngine
 from privacy_module import PrivacyEngine
 from ml_dataset_builder import MLDatasetBuilder
-import pyttsx3
+try:
+    import pyttsx3
+    HAS_TTS = True
+except ImportError:
+    HAS_TTS = False
+    print("pyttsx3 not installed")
 import queue
 from collections import deque, Counter
 
@@ -40,24 +45,31 @@ class TextToSpeech:
 
     def _process_queue(self):
         try:
-            import pyttsx3
-            import pythoncom
-            import win32com.client
-            pythoncom.CoInitialize()
-            engine = pyttsx3.init()
-            st.session_state.engine_ready = True
-            
-            # Use SAPI.SpVoice directly for robust Windows TTS
-            speaker = win32com.client.Dispatch("SAPI.SpVoice")
-            speaker.Rate = 2 # Faster speed
+            if HAS_TTS:
+                import pyttsx3
+                import pythoncom
+                import win32com.client
+                pythoncom.CoInitialize()
+                engine = pyttsx3.init()
+                st.session_state.engine_ready = True
+                
+                # Use SAPI.SpVoice directly for robust Windows TTS
+                speaker = win32com.client.Dispatch("SAPI.SpVoice")
+                speaker.Rate = 2 # Faster speed
+            else:
+                st.session_state.engine_ready = False
+                engine = None
+                speaker = None
             
             while True:
                 text = self.queue.get()
-                if text:
+                if text and HAS_TTS and speaker:
                     try:
                         speaker.Speak(text)
                     except Exception as e:
                         print(f"TTS Error: {e}")
+                elif text:
+                    print(f"TTS (Console): {text}")
                 self.queue.task_done()
         except Exception:
             engine = None
