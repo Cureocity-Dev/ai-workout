@@ -3,6 +3,7 @@ import cv2
 import numpy as np
 import mediapipe as mp
 # Explicit imports to prevent Namespace/Import Errors on Windows
+from streamlit.runtime.scriptrunner import add_script_run_context
 from mediapipe.tasks import python
 from mediapipe.tasks.python import vision
 from streamlit_webrtc import webrtc_streamer
@@ -168,6 +169,7 @@ class VideoProcessor:
         cv2.putText(img, text, pos, cv2.FONT_HERSHEY_DUPLEX, font_scale, color, thickness, cv2.LINE_AA)
 
     def recv(self, frame):
+        add_script_run_context(threading.current_thread())
         try:
             self.frame_count += 1
             img = frame.to_ndarray(format="bgr24")
@@ -578,11 +580,13 @@ if use_native:
 
 else:
     with left:
+        RTC_CONFIG = {"iceServers": [{"urls": ["stun:stun.l.google.com:19302"]}]}
         webrtc_ctx = webrtc_streamer(
-            key="cureocity-pose",
+            key="workout-pose",
             video_processor_factory=lambda: VideoProcessor(
                 MODEL_PATH, engine, active_ex, lock, shared_state
-            )
+            ),
+            rtc_configuration=RTC_CONFIG
         )
 
 with right:
