@@ -2,12 +2,13 @@ import streamlit as st
 import cv2
 import numpy as np
 import mediapipe as mp
+import os
+from streamlit_webrtc import webrtc_streamer
+
 # Explicit imports to prevent Namespace/Import Errors on Windows
-from streamlit.runtime.scriptrunner import add_script_run_context
 from mediapipe.tasks import python
 from mediapipe.tasks.python import vision
-from streamlit_webrtc import webrtc_streamer
-import av, os, time, threading, urllib.request
+import av, time, threading, urllib.request
 
 st.set_page_config(page_title="Cureocity AI Trainer Pro", layout="wide", page_icon="🏋️")
 
@@ -169,7 +170,6 @@ class VideoProcessor:
         cv2.putText(img, text, pos, cv2.FONT_HERSHEY_DUPLEX, font_scale, color, thickness, cv2.LINE_AA)
 
     def recv(self, frame):
-        add_script_run_context(threading.current_thread())
         try:
             self.frame_count += 1
             img = frame.to_ndarray(format="bgr24")
