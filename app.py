@@ -5,14 +5,8 @@ import mediapipe as mp
 # Explicit imports to prevent Namespace/Import Errors on Windows
 from mediapipe.tasks import python
 from mediapipe.tasks.python import vision
-from streamlit_webrtc import webrtc_streamer, WebRtcMode
+from streamlit_webrtc import webrtc_streamer
 import av, os, time, threading, urllib.request
-
-# --- STEP 1: INITIALIZE STATE BEFORE WIDGETS ---
-if "participant_id" not in st.session_state:
-    st.session_state["participant_id"] = "Tester_01"
-if "engine_ready" not in st.session_state:
-    st.session_state["engine_ready"] = False
 
 st.set_page_config(page_title="Cureocity AI Trainer Pro", layout="wide", page_icon="🏋️")
 
@@ -94,29 +88,19 @@ def get_tts_engine():
 
 tts_engine = get_tts_engine()
 
-# Global variables for engine to work without session state
-global engine, engine_ready
-engine = None
-engine_ready = False
+st.sidebar.markdown("### Participant Logging")
+participant_id = st.sidebar.text_input("Participant ID", value="Tester_01")
 
-participant_id = st.sidebar.text_input("Participant ID", key="participant_id")
-
-# --- 2. FORCED INITIALIZATION (The "Ready Guard") ---
-# This block prevents the AttributeError by ensuring 'engine' exists before the UI loads.
-if 'engine' not in st.session_state or st.session_state.get('participant_id') != participant_id:
+if 'engine' not in st.session_state:
     try:
-        # Initialize the ML logger and the Exercise Engine once per session
         ml_logger = MLDatasetBuilder(participant_id=participant_id)
         engine = ExerciseEngine(logger=ml_logger)
         st.session_state.engine = engine
-        engine_ready = True
-        st.session_state['engine_ready'] = True
     except Exception as e:
         st.error(f"Critical Error: Could not initialize engine. {e}")
         st.stop()
 else:
     engine = st.session_state.engine
-    engine_ready = st.session_state.get('engine_ready', False)
 
 if 'selected_exercise' not in st.session_state:
     st.session_state.selected_exercise = "Squats"
@@ -594,27 +578,19 @@ if use_native:
 
 else:
     with left:
-        # Safety Check: only load WebRTC if the engine is ready in state
-        if st.session_state.get('engine_ready'):
-            webrtc_ctx = webrtc_streamer(
-                key=f"coach-{active_ex}",
-                mode=WebRtcMode.SENDRECV,
-                rtc_configuration={"iceServers": [{"urls": ["stun:stun.l.google.com:19302"]}]},
-                media_stream_constraints={"video": True, "audio": False},
-                video_processor_factory=lambda: VideoProcessor(
-                    MODEL_PATH, engine, active_ex, lock, shared_state
-                ),
-                async_processing=True
+        webrtc_ctx = webrtc_streamer(
+            key="cureocity-pose",
+            video_processor_factory=lambda: VideoProcessor(
+                MODEL_PATH, engine, active_ex, lock, shared_state
             )
-        else:
-            st.info("🔄 Initializing AI Engine... Please wait.")
+        )
 
 with right:
     st.subheader(f"Demo: {active_ex}")
     # Display your local demo video
     v_file = DEMO_VIDEOS.get(active_ex)
     if os.path.exists(v_file):
-        st.sidebar.video(v_file)
+        st.video(v_file)
     else:
         st.error(f"Missing: {v_file}")
     
