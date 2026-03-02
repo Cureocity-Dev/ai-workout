@@ -3,7 +3,7 @@ import cv2
 import numpy as np
 import mediapipe as mp
 import os
-from streamlit_webrtc import webrtc_streamer
+from streamlit_webrtc import webrtc_streamer, RTCConfiguration
 
 # Explicit imports to prevent Namespace/Import Errors on Windows
 from mediapipe.tasks import python
@@ -604,11 +604,25 @@ if use_native:
 
 else:
     with left:
-        RTC_CONFIG = {
-            "iceServers": [{"urls": ["stun:stun.l.google.com:19302"]}]
-        }
+        try:
+            RTC_CONFIG = RTCConfiguration({
+                "iceServers": [
+                    {"urls": ["stun:stun.l.google.com:19302"]},
+                    {
+                        "urls": [st.secrets["TURN_URL"]],
+                        "username": st.secrets["TURN_USERNAME"],
+                        "credential": st.secrets["TURN_PASSWORD"],
+                    }
+                ]
+            })
+        except Exception:
+            # Fallback to standard STUN if secrets aren't set (Local Mode)
+            RTC_CONFIG = RTCConfiguration({
+                "iceServers": [{"urls": ["stun:stun.l.google.com:19302"]}]
+            })
+        
         webrtc_streamer(
-            key="simple-camera",
+            key="cureocity-trainer",
             video_frame_callback=video_frame_callback,
             media_stream_constraints={"video": True, "audio": False},
             rtc_configuration=RTC_CONFIG
