@@ -468,6 +468,7 @@ cols = st.columns(4)
 for i, ex in enumerate(DEMO_VIDEOS.keys()):
     if cols[i].button(ex, use_container_width=True):
         st.session_state.selected_exercise = ex
+        # Verified: Using modern st.rerun() for 1.38+
         st.rerun()
 
 st.sidebar.markdown("---")
@@ -603,10 +604,14 @@ if use_native:
 
 else:
     with left:
+        RTC_CONFIG = {
+            "iceServers": [{"urls": ["stun:stun.l.google.com:19302"]}]
+        }
         webrtc_streamer(
             key="simple-camera",
             video_frame_callback=video_frame_callback,
-            media_stream_constraints={"video": True, "audio": False}
+            media_stream_constraints={"video": True, "audio": False},
+            rtc_configuration=RTC_CONFIG
         )
 
 with right:
