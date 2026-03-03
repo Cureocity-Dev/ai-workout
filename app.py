@@ -50,8 +50,18 @@ st.set_page_config(page_title="Cureocity AI Trainer Pro", layout="wide", page_ic
 
 # --- 4. Global Setup & Model Download ---
 lock = threading.Lock()
+
 if 'shared_state' not in st.session_state:
-    st.session_state.shared_state = {"reps": 0, "timer": 0.0, "feedback": "Ready", "quality": 100}
+    st.session_state.shared_state = {
+        "reps": 0, 
+        "timer": 0.0, 
+        "feedback": "Ready", 
+        "quality": 100,
+        "active_errors": [],
+        "total_tut": 0.0,
+        "depth_history": [],
+        "symmetry_score": 100
+    }
 shared_state = st.session_state.shared_state
 
 # Local Video Database (Ensure these .mp4 files are in your project folder)
@@ -224,12 +234,27 @@ class VideoProcessor:
                         state, feedback, angle, quality_score = {}, "Error", 0, 0
 
                     # ---------------- PHASE 3: REP START TRACKING ----------------
+                    # ---------------- PHASE 3: REP START TRACKING ----------------
                     if feedback and any(x in feedback for x in ["Down", "Lowering", "Start"]):
                         if self.rep_start_time is None:
                             self.rep_start_time = time.time()
 
+                    # --- NEW: CALCULATE ACTIVE ERRORS & SYMMETRY ---
+                    current_errors = state.get("errors", []) if state else []
+                    
+                    if lm:
+                        # Compare left and right shoulder/hip heights
+                        left_y = (lm[11].y + lm[23].y) / 2
+                        right_y = (lm[12].y + lm[24].y) / 2
+                        symmetry = max(0, 100 - (abs(left_y - right_y) * 500))
+                    else:
+                        symmetry = 100
+
                     # --- UPDATE SHARED STATE FOR MAIN UI ---
                     with self.lock:
+                        self.shared_state["active_errors"] = current_errors
+                        self.shared_state["symmetry_score"] = symmetry
+                        
                         if self.exercise_type == "Plank":
                             self.shared_state["timer"] = state.get('plank_timer', 0.0)
                         else:
@@ -255,9 +280,15 @@ class VideoProcessor:
                             else:
                                 rep_duration = 1.5  # fallback safe value
 
+                            # --- NEW: ACCUMULATE METRICS ---
+                            self.shared_state["total_tut"] += rep_duration
+                            
                             min_angle = state.get("min_angle", 0)
-                            max_angle = state.get("max_angle", 0)
+                            if min_angle > 0:
+                                self.shared_state["depth_history"].append(min_angle)
 
+                            max_angle = state.get("max_angle", 0)
+                            
                             authenticity_flag = not (rep_duration < 0.4 or rep_duration > 8.0)
                             self.last_rep_quality = quality_score
                             
@@ -507,7 +538,27 @@ with right:
         st.error(f"Missing: {v_file}")
     
     st.markdown("---")
+    st.subheader("Live Metrics")
+    
     if not use_native:
-        rep_met = st.metric("Timer" if active_ex == "Plank" else "Reps", "0")
-        qual_met = st.metric("Progress", "0%")
-        feed_txt = st.empty()
+        metrics_container = st.container()
+        
+        with metrics_container:
+            col1, col2 = st.columns(2)
+            col1.metric("Timer" if active_ex == "Plank" else "Reps", st.session_state.shared_state.get("reps", 0))
+            col2.metric("Live Score", f"{st.session_state.shared_state.get('quality', 100):.0f}%")
+            
+            st.markdown("**Session Stats**")
+            tut = st.session_state.shared_state.get("total_tut", 0)
+            st.text(f"⏱️ Time Under Tension: {tut:.1f}s")
+            
+            depths = st.session_state.shared_state.get("depth_history", [])
+            avg_depth = sum(depths)/len(depths) if depths else 0
+            st.text(f"📉 Avg Depth Angle: {avg_depth:.1f}°")
+            
+            sym = st.session_state.shared_state.get("symmetry_score", 100)
+            st.text(f"⚖️ Symmetry Score: {sym:.0f}%")
+
+            errors = st.session_state.shared_state.get("active_errors", [])
+            if errors:
+                st.error("⚠️ Form Corrections:\n" + "\n".join([f"- {e}" for e in errors]))

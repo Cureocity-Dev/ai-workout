@@ -139,9 +139,21 @@ def process_squat(lm, state_data, quality, logger=None):
     if reps > state_data.get('squat_count', 0):
         # Rep Completed - Check Quality
         final_depth = state_data.get('min_depth', 180)
+        
+        # --- NEW: ADD FORM ERROR TEXT ---
         if final_depth > 110:
-            quality.penalize(30) # Shallow Rep
+            quality.penalize(30, "Shallow Squat: Hips must drop below knees.")
             fb = "Rep Counted (Go Lower!)"
+            
+        # Optional: Add a Knee Valgus Check (Knees caving inward)
+        left_knee = lm[25]
+        right_knee = lm[26]
+        left_ankle = lm[27]
+        right_ankle = lm[28]
+        # If knees are significantly closer than ankles = Valgus
+        if abs(left_knee.x - right_knee.x) < (abs(left_ankle.x - right_ankle.x) * 0.7):
+            quality.penalize(20, "Knee Valgus: Push your knees outward.")
+
         state_data['min_depth'] = 180
     
     state_data['squat_count'] = reps
@@ -165,7 +177,8 @@ def process_bicep(lm, state_data, quality, logger=None):
     if current_time - last_time > 0:
         speed = abs(angle - last_angle) / (current_time - last_time)
         if speed > 200:
-            quality.penalize(10)
+            # --- NEW: ADD FORM ERROR TEXT ---
+            quality.penalize(10, "Momentum Error: Control the weight, don't swing.")
             fb += " (Slow Down!)"
             
     state_data['last_time'] = current_time
@@ -189,7 +202,8 @@ def process_pushup(lm, state_data, quality, logger=None):
     if reps > state_data.get('pushup_count', 0):
         min_ang = state_data.get('min_pushup_angle', 90)
         if min_ang > 100:
-            quality.penalize(20)
+            # --- NEW: ADD FORM ERROR TEXT ---
+            quality.penalize(20, "Incomplete ROM: Chest must touch the floor.")
         state_data['min_pushup_angle'] = 180
 
     state_data['pushup_count'] = reps
@@ -206,5 +220,6 @@ def process_plank(lm, state_data, quality, logger=None):
         state_data['plank_timer'] = duration
         return state_data, "Holding Plank", hip, 100
     else:
-        quality.penalize(10) # Hips sagging
+        # --- NEW: ADD FORM ERROR TEXT ---
+        quality.penalize(10, "Sagging Hips: Squeeze core to straighten back.")
         return state_data, "Straighten Hips", hip, 0

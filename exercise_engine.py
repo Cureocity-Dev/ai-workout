@@ -3,8 +3,14 @@ from collections import deque
 from exercise_modules import process_squat, process_bicep, process_pushup, process_plank, ExerciseCounter
 
 class FormQuality:
-    def __init__(self): self.score = 100
-    def penalize(self, val): self.score = max(0, self.score - val)
+    def __init__(self): 
+        self.score = 100
+        self.active_errors = []  # NEW: Container for error messages
+        
+    def penalize(self, val, error_msg=None): 
+        self.score = max(0, self.score - val)
+        if error_msg and error_msg not in self.active_errors:
+            self.active_errors.append(error_msg)
 
 class ExerciseEngine:
     def __init__(self, logger=None):
@@ -121,5 +127,9 @@ class ExerciseEngine:
                 # Logging moved to app.py to prevent race conditions
                 pass
             self.state_data[f"{self.current_exercise}_last_logged"] = current_count
+
+        # --- NEW: PACK ERRORS INTO STATE ---
+        if isinstance(state, dict):
+            state["errors"] = self.quality.active_errors
 
         return state, feedback, angle, self.last_rep_quality
