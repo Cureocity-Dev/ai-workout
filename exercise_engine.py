@@ -99,34 +99,26 @@ class ExerciseEngine:
 
         state, feedback, angle, depth_score = res
         if depth_score > 0: 
-            self.last_rep_quality = (depth_score + self.quality.score) / 2
+            # Continuous quality monitoring during movement (optional)
+            pass
+
+        # Check if count increased
+        current_count = 0
+        if self.current_exercise == "Squats": current_count = state.get('squat_count', 0)
+        elif self.current_exercise == "Bicep Curls": current_count = state.get('bicep_curl_count', 0)
+        elif self.current_exercise == "Push-ups": current_count = state.get('pushup_count', 0)
+        
+        prev_count = self.state_data.get(f"{self.current_exercise}_last_logged", 0)
+        
+        if current_count > prev_count:
+            # REP COMPLETED!
+            # The quality object has just been penalized in 'exercise_modules' 
+            # so 'self.quality.score' holds the final score for this rep.
+            self.last_rep_quality = self.quality.score 
             
-            # Label Assignment Logic
-            label = "Expert"
-            if self.last_rep_quality < 50:
-                label = "Cheated"
-            elif self.last_rep_quality < 85:
-                label = "Partial"
-                
-            # Log Data if rep completed (which usually happens when depth_score > 0 is returned at end of rep)
-            # But process_squat returns depth_score continuously? 
-            # No, looking at exercise_modules, it returns `sm_progress`.
-            # Wait, `process_squat` returns `reps, fb, sm_progress`.
-            # `sm_progress` is NOT depth score. It's 0-100 progress.
-            # We need to capture the MOMENT the rep counts to log it once.
-            
-            # Check if count increased
-            current_count = 0
-            if self.current_exercise == "Squats": current_count = state.get('squat_count', 0)
-            elif self.current_exercise == "Bicep Curls": current_count = state.get('bicep_curl_count', 0)
-            elif self.current_exercise == "Push-ups": current_count = state.get('pushup_count', 0)
-            
-            prev_count = self.state_data.get(f"{self.current_exercise}_last_logged", 0)
-            
-            if current_count > prev_count:
-                # Logging moved to app.py to prevent race conditions
-                pass
-            self.state_data[f"{self.current_exercise}_last_logged"] = current_count
+            # Logging handled in app.py to prevent race conditions
+            pass
+        self.state_data[f"{self.current_exercise}_last_logged"] = current_count
 
         # --- NEW: PACK ERRORS INTO STATE ---
         if isinstance(state, dict):
