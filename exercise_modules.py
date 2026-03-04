@@ -228,3 +228,90 @@ def process_plank(lm, state_data, quality, logger=None):
         # --- NEW: ADD FORM ERROR TEXT ---
         quality.penalize(10, "Sagging Hips: Squeeze core to straighten back.")
         return state_data, "Straighten Hips", hip, 0
+
+# ==========================================
+# --- DYNAMIC AUTO-CALIBRATION ENGINE ---
+# ==========================================
+
+def get_joint_angle(lm, joint_name):
+    """Dynamically fetches the 2D angle of a requested joint (Averaging Left and Right)"""
+    if joint_name == "Elbow":
+        return (calculate_angle_2d(lm[11], lm[13], lm[15]) + calculate_angle_2d(lm[12], lm[14], lm[16])) / 2
+    elif joint_name == "Shoulder":
+        return (calculate_angle_2d(lm[23], lm[11], lm[13]) + calculate_angle_2d(lm[24], lm[12], lm[14])) / 2
+    elif joint_name == "Hip":
+        return (calculate_angle_2d(lm[11], lm[23], lm[25]) + calculate_angle_2d(lm[12], lm[24], lm[26])) / 2
+    elif joint_name == "Knee":
+        return (calculate_angle_2d(lm[23], lm[25], lm[27]) + calculate_angle_2d(lm[24], lm[26], lm[28])) / 2
+    return 180
+
+def auto_detect_exercise_mechanics(good_frames, bad_frames):
+    """Analyzes demonstration frames to deduce the primary joint and thresholds."""
+    angle_history = {"Elbow": [], "Shoulder": [], "Hip": [], "Knee": []}
+    
+    # 1. Map out every joint angle for every frame
+    for lm in good_frames:
+        for joint in angle_history.keys():
+            angle_history[joint].append(get_joint_angle(lm, joint))
+            
+    max_range = 0
+    primary_joint = "Elbow"
+    start_angle, end_angle = 0, 0
+    
+    # 2. Find the joint with the highest Kinematic Variance (The one doing the work)
+    for joint, angles in angle_history.items():
+        if not angles: continue
+        j_min, j_max = min(angles), max(angles)
+        rom = j_max - j_min
+        
+        if rom > max_range:
+            max_range = rom
+            primary_joint = joint
+            start_angle = angles[0] # Angle at the beginning of the recording
+            # Determine if exercise is a Flexion (angle decreases) or Extension (angle increases)
+            end_angle = j_min if start_angle > (j_max + j_min)/2 else j_max
+
+    # 3. Analyze bad frames to set the penalty threshold
+    bad_penalty_thresh = end_angle # Default fallback
+    if bad_frames:
+        bad_angles = [get_joint_angle(lm, primary_joint) for lm in bad_frames]
+        bad_penalty_thresh = sum(bad_angles) / len(bad_angles) if bad_angles else end_angle
+
+    return {
+        "primary_joint": primary_joint,
+        "start_threshold": int(start_angle),
+        "end_threshold": int(end_angle),
+        "bad_threshold": int(bad_penalty_thresh)
+    }
+
+def process_custom_exercise(lm, state_data, quality, config, logger=None):
+    """Generic processor that tracks any custom exercise based on its auto-config."""
+    # Initialize the dynamic counter if it doesn't exist
+    if 'custom_counter' not in state_data:
+        state_data['custom_counter'] = ExerciseCounter(config['start_threshold'], config['end_threshold'])
+    
+    angle = get_joint_angle(lm, config['primary_joint'])
+    reps, fb, prog = state_data['custom_counter'].update(angle)
+    
+    # Track depth/extension for penalties
+    current_extreme = state_data.get('custom_extreme_angle', angle)
+    if config['start_threshold'] > config['end_threshold']: # Flexion (e.g., Curl)
+        if angle < current_extreme: state_data['custom_extreme_angle'] = angle
+    else: # Extension (e.g., Extension)
+        if angle > current_extreme: state_data['custom_extreme_angle'] = angle
+        
+    # Check form when a rep is completed
+    if reps > state_data.get('custom_count', 0):
+        achieved = state_data.get('custom_extreme_angle', angle)
+        end_th = config['end_threshold']
+        bad_th = config['bad_threshold']
+        
+        # Did they stop closer to the 'bad' threshold than the 'end' threshold?
+        if abs(achieved - end_th) > abs(bad_th - end_th) * 0.5:
+            quality.penalize(30, f"Incomplete ROM: Target is {end_th}°, you hit {int(achieved)}°")
+            fb = "Rep Counted (Go Further!)"
+            
+        state_data['custom_extreme_angle'] = angle # Reset
+        
+    state_data['custom_count'] = reps
+    return state_data, f"{fb} ({int(angle)}°)", angle, prog

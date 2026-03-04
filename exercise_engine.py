@@ -34,6 +34,13 @@ class ExerciseEngine:
         }
         self.reset_counters()
         self.gesture_start_time = None
+        self.custom_exercises = {} # Stores the learned mechanics
+        self.calib_frames_good = []
+        self.calib_frames_bad = []
+        self.calib_stage = "IDLE" 
+        self.calib_rep_count = 0        # NEW: Track calibration reps
+        self.calib_rep_state = "START"  # NEW: Track calibration state
+        self.target_goal = 0  # NEW: Target Reps or Time to auto-stop
 
     def reset_counters(self):
         self.state_data['squat_counter'] = ExerciseCounter(0, 100)
@@ -83,6 +90,84 @@ class ExerciseEngine:
         # Normal Processing
 
         self.quality = FormQuality()
+
+        # --- 1. NEW: AUTO-CALIBRATION RECORDER (REP-BASED) ---
+        if self.current_exercise == "Calibrate_New":
+            if self.calib_stage == "IDLE":
+                self.calib_frames_good, self.calib_frames_bad = [], []
+                self.calib_rep_count = 0
+                self.calib_rep_state = "START"
+                self.calib_stage = "RECORD_GOOD"
+                return self.state_data, "Do 3 PERFECT Reps", 0, 100
+                
+            elif self.calib_stage == "RECORD_GOOD" or self.calib_stage == "RECORD_BAD":
+                # Pick the list we are currently recording into
+                target_list = self.calib_frames_good if self.calib_stage == "RECORD_GOOD" else self.calib_frames_bad
+                target_list.append(landmarks)
+                
+                current_angle = 0
+                
+                # We need at least 15 frames (~0.5 seconds) to figure out what joint is moving
+                if len(target_list) > 15:
+                    from exercise_modules import get_joint_angle, auto_detect_exercise_mechanics
+                    
+                    # Run a quick check to see what joint is moving the most SO FAR
+                    temp_config = auto_detect_exercise_mechanics(target_list, [])
+                    active_joint = temp_config["primary_joint"]
+                    
+                    # We just need Range of motion returned temporarily from the module.
+                    j_min = min([get_joint_angle(lm, active_joint) for lm in target_list])
+                    j_max = max([get_joint_angle(lm, active_joint) for lm in target_list])
+                    rom = j_max - j_min
+                    
+                    # If they have moved a joint more than 30 degrees, start tracking reps!
+                    if rom > 30:
+                        current_angle = get_joint_angle(landmarks, active_joint)
+                        
+                        # Find their current max and min to normalize the rep progress (0.0 to 1.0)
+                        progress = (current_angle - j_min) / (j_max - j_min + 1e-6)
+                        
+                        # Simple cycle detection (Goes past 75%, then returns below 25%)
+                        if self.calib_rep_state == "START" and progress > 0.75:
+                            self.calib_rep_state = "MID"
+                        elif self.calib_rep_state == "MID" and progress < 0.25:
+                            self.calib_rep_state = "START"
+                            self.calib_rep_count += 1
+
+                # Check if they reached the 3 rep goal
+                if self.calib_rep_count >= 3:
+                    if self.calib_stage == "RECORD_GOOD":
+                        self.calib_stage = "RECORD_BAD"
+                        self.calib_rep_count = 0 # Reset counter for the bad reps
+                        self.calib_rep_state = "START"
+                        return self.state_data, "Now do 3 BAD/SHALLOW Reps", 0, 100
+                    else:
+                        self.calib_stage = "PROCESS"
+                        return self.state_data, "Processing Data...", 0, 100
+                
+                # UI Display updates dynamically as they do reps
+                phase_name = "PERFECT" if self.calib_stage == "RECORD_GOOD" else "BAD/SHALLOW"
+                return self.state_data, f"Do 3 {phase_name} Reps (Done: {self.calib_rep_count}/3)", current_angle, 100
+                
+            elif self.calib_stage == "PROCESS":
+                from exercise_modules import auto_detect_exercise_mechanics
+                config = auto_detect_exercise_mechanics(self.calib_frames_good, self.calib_frames_bad)
+                self.custom_exercises["Temp_Custom"] = config 
+                self.calib_stage = "DONE"
+                return self.state_data, f"Learned! Primary Joint: {config['primary_joint']}", 0, 100
+                
+            elif self.calib_stage == "DONE":
+                return self.state_data, "Calibration Complete! Switch exercise.", 0, 100
+
+        # --- 2. NEW: CUSTOM EXERCISE ROUTER ---
+        if self.current_exercise.startswith("Custom:"):
+            ex_name = self.current_exercise.split("Custom:")[1]
+            config = self.custom_exercises.get(ex_name)
+            if config:
+                from exercise_modules import process_custom_exercise
+                return process_custom_exercise(landmarks, self.state_data, self.quality, config, self.logger)
+            return self.state_data, "Error: Config not found", 0, 0
+
         if self.current_exercise == "Squats":
             res = process_squat(landmarks, self.state_data, self.quality, self.logger)
         elif self.current_exercise == "Bicep Curls":
@@ -120,7 +205,27 @@ class ExerciseEngine:
             pass
         self.state_data[f"{self.current_exercise}_last_logged"] = current_count
 
-        # --- NEW: PACK ERRORS INTO STATE ---
+        # --- NEW: TARGET GOAL AUTO-STOP LOGIC ---
+        if self.state_data.get('session_active', False) and self.target_goal > 0:
+            current_val = 0
+            ex = self.current_exercise
+            if ex == "Plank":
+                current_val = state.get('plank_timer', 0.0)
+            elif ex == "Squats":
+                current_val = state.get('squat_count', 0)
+            elif ex == "Bicep Curls":
+                current_val = state.get('bicep_curl_count', 0)
+            elif ex == "Push-ups":
+                current_val = state.get('pushup_count', 0)
+            elif ex.startswith("Custom:"):
+                current_val = state.get('custom_count', 0)
+            
+            # If they hit the target reps (or plank seconds), kill the session!
+            if current_val >= self.target_goal:
+                self.state_data['session_active'] = False
+                feedback = "SESSION ENDED"
+
+        # --- PACK ERRORS INTO STATE ---
         if isinstance(state, dict):
             state["errors"] = self.quality.active_errors
 

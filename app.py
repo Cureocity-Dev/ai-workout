@@ -350,6 +350,9 @@ class VideoProcessor:
                                 self.shared_state["reps"] = state.get('bicep_curl_count', 0)
                             elif self.exercise_type == "Push-ups":
                                 self.shared_state["reps"] = state.get('pushup_count', 0)
+                            # --- NEW: Catch Custom Exercises ---
+                            elif self.exercise_type.startswith("Custom:"):
+                                self.shared_state["reps"] = state.get('custom_count', 0)
                         
                         if stable_feedback:
                              self.shared_state["feedback"] = stable_feedback
@@ -410,9 +413,16 @@ class VideoProcessor:
                 display_value = f"TIME: {state.get('plank_timer', 0.0):.1f}s" if state else "TIME: 0.0s"
             else:
                 if state:
-                    count = state.get('squat_count', 0) if ex == "Squats" else \
-                            state.get('bicep_curl_count', 0) if ex == "Bicep Curls" else \
-                            state.get('pushup_count', 0)
+                    if ex == "Squats":
+                        count = state.get('squat_count', 0)
+                    elif ex == "Bicep Curls":
+                        count = state.get('bicep_curl_count', 0)
+                    elif ex == "Push-ups":
+                        count = state.get('pushup_count', 0)
+                    elif ex.startswith("Custom:"): # --- NEW: Catch Custom Exercises ---
+                        count = state.get('custom_count', 0)
+                    else:
+                        count = 0
                 else:
                     count = 0
                 display_value = f"REPS: {count}"
@@ -495,15 +505,78 @@ if 'selected_exercise' not in st.session_state:
 st.markdown('<div class="panel"><h1 style="text-align: center; font-size: 2.5rem;">Cureocity AI Fitness Trainer</h1><p style="text-align: center; font-size: 1.2rem; color: #9ca3af;">Your personal AI-powered fitness companion</p></div>', unsafe_allow_html=True)
 
 # Exercise Selection
-cols = st.columns(4)
-for i, ex in enumerate(DEMO_VIDEOS.keys()):
-    if cols[i].button(ex, use_container_width=True):
-        st.session_state.selected_exercise = ex
-        # Verified: Using modern st.rerun() for 1.38+
-        st.rerun()
+# --- DYNAMIC EXERCISE SELECTION MENU ---
+default_exs = list(DEMO_VIDEOS.keys())
+custom_exs = []
+
+# 1. Check for newly calibrated exercise and save it from Temp memory
+if 'engine' in st.session_state:
+    if "Temp_Custom" in st.session_state.engine.custom_exercises:
+        pending_name = st.session_state.get("custom_name_pending", "New Exercise")
+        st.session_state.engine.custom_exercises[pending_name] = st.session_state.engine.custom_exercises.pop("Temp_Custom")
+    custom_exs = [k for k in st.session_state.engine.custom_exercises.keys() if k != "Temp_Custom"]
+
+all_exs = default_exs + custom_exs
+
+# 2. Display buttons in wrapping rows of 4 so it scales cleanly
+for i in range(0, len(all_exs), 4):
+    cols = st.columns(4)
+    for j in range(4):
+        if i + j < len(all_exs):
+            ex_name = all_exs[i+j]
+            is_custom = ex_name in custom_exs
+            
+            # DEFAULT EXERCISES (No Delete Button)
+            if not is_custom:
+                if cols[j].button(ex_name, key=f"main_{ex_name}", use_container_width=True):
+                    st.session_state.selected_exercise = ex_name
+                    st.rerun()
+            
+            # CUSTOM EXERCISES (With Delete Button)
+            else:
+                # Split the column to fit the Delete "X" next to the Play button
+                play_col, del_col = cols[j].columns([4, 1])
+                if play_col.button(ex_name, key=f"play_{ex_name}", use_container_width=True):
+                    st.session_state.selected_exercise = f"Custom:{ex_name}"
+                    st.rerun()
+                
+                # Delete Feature: Removes it and resets the view safely
+                if del_col.button("❌", key=f"del_{ex_name}", use_container_width=True, help="Delete Exercise"):
+                    del st.session_state.engine.custom_exercises[ex_name]
+                    if st.session_state.selected_exercise == f"Custom:{ex_name}":
+                        st.session_state.selected_exercise = "Squats" # Safety reset
+                    st.rerun()
 
 st.sidebar.markdown("---")
 use_native = st.sidebar.checkbox("Run in Native Window (Fastest)", value=False, help="Uses a separate window for zero lag. Press 'q' in that window to quit.")
+
+st.sidebar.markdown("---")
+st.sidebar.markdown("### 🎯 Workout Goal")
+# Set to 0 for endless mode, or specify a target
+target_val = st.sidebar.number_input(
+    "Target Reps (or Plank Seconds)", 
+    min_value=0, 
+    value=10, 
+    step=1, 
+    help="Set to 0 to workout endlessly until you quit."
+)
+
+# Pass the goal to the backend engine
+if 'engine' in st.session_state:
+    st.session_state.engine.target_goal = target_val
+
+st.sidebar.markdown("---")
+st.sidebar.markdown("### 🛠️ AI Auto-Calibrator")
+custom_name = st.sidebar.text_input("Name your exercise", value="Overhead Press")
+
+if st.sidebar.button("🎙️ Teach AI New Exercise", use_container_width=True):
+    st.session_state.selected_exercise = "Calibrate_New"
+    st.session_state.custom_name_pending = custom_name
+    if 'engine' in st.session_state:
+        st.session_state.engine.calib_stage = "IDLE"
+    st.rerun()
+
+
 
 with st.sidebar.expander("Instructions"):
     st.markdown("""
@@ -650,10 +723,10 @@ with right:
     st.subheader(f"Demo: {active_ex}")
     # Display your local demo video
     v_file = DEMO_VIDEOS.get(active_ex)
-    if os.path.exists(v_file):
+    if v_file and os.path.exists(v_file):
         st.video(v_file)
     else:
-        st.error(f"Missing: {v_file}")
+        st.info("No demo video available for this exercise.")
     
     st.markdown("---")
     st.subheader("Live Metrics")
