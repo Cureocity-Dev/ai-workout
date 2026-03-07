@@ -575,7 +575,49 @@ if st.sidebar.button("🎙️ Teach AI New Exercise", use_container_width=True):
     if 'engine' in st.session_state:
         st.session_state.engine.calib_stage = "IDLE"
     st.rerun()
+    
+# ==========================================
+# --- NEW: MANUAL CALIBRATION CONTROLS ---
+# ==========================================
+if st.session_state.get('selected_exercise') == "Calibrate_New" and 'engine' in st.session_state:
+    st.sidebar.markdown("---")
+    st.sidebar.markdown("### 🎥 Recording Controls")
+    engine = st.session_state.engine
+    
+    # Buttons for PERFECT Reps
+    if engine.calib_stage == "WAIT_GOOD":
+        st.sidebar.info(f"Get ready for PERFECT Rep {engine.calib_rep_count + 1}/3")
+        if st.sidebar.button(f"▶️ Start PERFECT Rep {engine.calib_rep_count + 1}", use_container_width=True):
+            engine.calib_stage = "REC_GOOD"
+            st.rerun()
+            
+    elif engine.calib_stage == "REC_GOOD":
+        st.sidebar.error("🔴 RECORDING... Perform the movement!")
+        if st.sidebar.button(f"⏹️ Finish PERFECT Rep {engine.calib_rep_count + 1}", use_container_width=True):
+            engine.calib_rep_count += 1
+            if engine.calib_rep_count >= 3:
+                engine.calib_rep_count = 0
+                engine.calib_stage = "WAIT_BAD"
+            else:
+                engine.calib_stage = "WAIT_GOOD"
+            st.rerun()
 
+    # Buttons for BAD Reps
+    elif engine.calib_stage == "WAIT_BAD":
+        st.sidebar.warning(f"Get ready for BAD Rep {engine.calib_rep_count + 1}/3")
+        if st.sidebar.button(f"▶️ Start BAD Rep {engine.calib_rep_count + 1}", use_container_width=True):
+            engine.calib_stage = "REC_BAD"
+            st.rerun()
+            
+    elif engine.calib_stage == "REC_BAD":
+        st.sidebar.error("🔴 RECORDING... Perform a BAD movement!")
+        if st.sidebar.button(f"⏹️ Finish BAD Rep {engine.calib_rep_count + 1}", use_container_width=True):
+            engine.calib_rep_count += 1
+            if engine.calib_rep_count >= 3:
+                engine.calib_stage = "PROCESS"
+            else:
+                engine.calib_stage = "WAIT_BAD"
+            st.rerun()
 
 
 with st.sidebar.expander("Instructions"):

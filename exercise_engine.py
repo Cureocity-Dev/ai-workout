@@ -92,63 +92,30 @@ class ExerciseEngine:
         self.quality = FormQuality()
 
         # --- 1. NEW: AUTO-CALIBRATION RECORDER (REP-BASED) ---
+        # --- 1. NEW: UI-BUTTON CALIBRATION (CTO PRESS/BURPEE FIX) ---
         if self.current_exercise == "Calibrate_New":
+            
             if self.calib_stage == "IDLE":
-                self.calib_frames_good, self.calib_frames_bad = [], []
+                self.calib_frames_good = []
+                self.calib_frames_bad = []
                 self.calib_rep_count = 0
-                self.calib_rep_state = "START"
-                self.calib_stage = "RECORD_GOOD"
-                return self.state_data, "Do 3 PERFECT Reps", 0, 100
-                
-            elif self.calib_stage == "RECORD_GOOD" or self.calib_stage == "RECORD_BAD":
-                # Pick the list we are currently recording into
-                target_list = self.calib_frames_good if self.calib_stage == "RECORD_GOOD" else self.calib_frames_bad
-                target_list.append(landmarks)
-                
-                current_angle = 0
-                
-                # We need at least 15 frames (~0.5 seconds) to figure out what joint is moving
-                if len(target_list) > 15:
-                    from exercise_modules import get_joint_angle, auto_detect_exercise_mechanics
-                    
-                    # Run a quick check to see what joint is moving the most SO FAR
-                    temp_config = auto_detect_exercise_mechanics(target_list, [])
-                    active_joint = temp_config["primary_joint"]
-                    
-                    # We just need Range of motion returned temporarily from the module.
-                    j_min = min([get_joint_angle(lm, active_joint) for lm in target_list])
-                    j_max = max([get_joint_angle(lm, active_joint) for lm in target_list])
-                    rom = j_max - j_min
-                    
-                    # If they have moved a joint more than 30 degrees, start tracking reps!
-                    if rom > 30:
-                        current_angle = get_joint_angle(landmarks, active_joint)
-                        
-                        # Find their current max and min to normalize the rep progress (0.0 to 1.0)
-                        progress = (current_angle - j_min) / (j_max - j_min + 1e-6)
-                        
-                        # Simple cycle detection (Goes past 75%, then returns below 25%)
-                        if self.calib_rep_state == "START" and progress > 0.75:
-                            self.calib_rep_state = "MID"
-                        elif self.calib_rep_state == "MID" and progress < 0.25:
-                            self.calib_rep_state = "START"
-                            self.calib_rep_count += 1
+                self.calib_stage = "WAIT_GOOD"
+                return self.state_data, "Use Sidebar to Start Rep 1", 0, 100
 
-                # Check if they reached the 3 rep goal
-                if self.calib_rep_count >= 3:
-                    if self.calib_stage == "RECORD_GOOD":
-                        self.calib_stage = "RECORD_BAD"
-                        self.calib_rep_count = 0 # Reset counter for the bad reps
-                        self.calib_rep_state = "START"
-                        return self.state_data, "Now do 3 BAD/SHALLOW Reps", 0, 100
-                    else:
-                        self.calib_stage = "PROCESS"
-                        return self.state_data, "Processing Data...", 0, 100
+            elif self.calib_stage == "WAIT_GOOD":
+                return self.state_data, f"Ready: PERFECT Rep {self.calib_rep_count + 1}/3. Click Start in Sidebar.", 0, 100
                 
-                # UI Display updates dynamically as they do reps
-                phase_name = "PERFECT" if self.calib_stage == "RECORD_GOOD" else "BAD/SHALLOW"
-                return self.state_data, f"Do 3 {phase_name} Reps (Done: {self.calib_rep_count}/3)", current_angle, 100
+            elif self.calib_stage == "REC_GOOD":
+                self.calib_frames_good.append(landmarks)
+                return self.state_data, f"🔴 RECORDING PERFECT Rep {self.calib_rep_count + 1}... Click Finish when done.", 0, 100
+
+            elif self.calib_stage == "WAIT_BAD":
+                return self.state_data, f"Ready: BAD Rep {self.calib_rep_count + 1}/3. Click Start in Sidebar.", 0, 100
                 
+            elif self.calib_stage == "REC_BAD":
+                self.calib_frames_bad.append(landmarks)
+                return self.state_data, f"🔴 RECORDING BAD Rep {self.calib_rep_count + 1}... Click Finish when done.", 0, 100
+
             elif self.calib_stage == "PROCESS":
                 from exercise_modules import auto_detect_exercise_mechanics
                 config = auto_detect_exercise_mechanics(self.calib_frames_good, self.calib_frames_bad)
