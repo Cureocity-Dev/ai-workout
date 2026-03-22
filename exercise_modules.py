@@ -142,11 +142,11 @@ def process_squat(lm, state_data, quality, logger=None):
         # --- NEW: ADD FORM ERROR TEXT ---
         if final_depth > 120:
             quality.penalize(50, "Cheated (Barely squatted)")
-            fb = "Too Shallow! (Cheated)"
+            fb = "Too shallow! Push hips back to the wall, bend knees deeper."
         elif final_depth > 105:
             # Check for deeper but not full depth
             quality.penalize(20, "Shallow Squat: Hips must drop below knees.")
-            fb = "Go Deeper!"
+            fb = "Push hips down further!"
             
         # Optional: Add a Knee Valgus Check (Knees caving inward)
         left_knee = lm[25]
@@ -155,7 +155,7 @@ def process_squat(lm, state_data, quality, logger=None):
         right_ankle = lm[28]
         # If knees are significantly closer than ankles = Valgus
         if abs(left_knee.x - right_knee.x) < (abs(left_ankle.x - right_ankle.x) * 0.7):
-            quality.penalize(20, "Knee Valgus: Push your knees outward.")
+            quality.penalize(20, "Knee Valgus: Push knees outward. Stand at a 45-degree angle to the camera.")
 
         state_data['min_depth'] = 180
     
@@ -182,7 +182,7 @@ def process_bicep(lm, state_data, quality, logger=None):
         if speed > 200:
             # --- NEW: ADD FORM ERROR TEXT ---
             quality.penalize(10, "Momentum Error: Control the weight, don't swing.")
-            fb += " (Slow Down!)"
+            fb += " (Slow down, keep elbows pinned!)"
             
     state_data['last_time'] = current_time
     state_data['last_angle'] = angle
@@ -205,10 +205,10 @@ def process_pushup(lm, state_data, quality, logger=None):
     if reps > state_data.get('pushup_count', 0):
         min_ang = state_data.get('min_pushup_angle', 90)
         if min_ang > 120:
-             quality.penalize(50, "Incomplete ROM: Barely bent arms.")
+             quality.penalize(50, "Incomplete ROM: Lower your chest towards the floor.")
         elif min_ang > 100:
             # --- NEW: ADD FORM ERROR TEXT ---
-            quality.penalize(20, "Incomplete ROM: Chest must touch the floor.")
+            quality.penalize(20, "Incomplete ROM: Chest must touch the floor, push the ground away.")
         state_data['min_pushup_angle'] = 180
 
     state_data['pushup_count'] = reps
@@ -226,8 +226,8 @@ def process_plank(lm, state_data, quality, logger=None):
         return state_data, "Holding Plank", hip, 100
     else:
         # --- NEW: ADD FORM ERROR TEXT ---
-        quality.penalize(10, "Sagging Hips: Squeeze core to straighten back.")
-        return state_data, "Straighten Hips", hip, 0
+        quality.penalize(10, "Sagging Hips: Squeeze core and glutes to straighten back.")
+        return state_data, "Straighten Hips, push heels back", hip, 0
 
 # ==========================================
 # --- DYNAMIC AUTO-CALIBRATION ENGINE ---

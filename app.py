@@ -9,6 +9,36 @@ from streamlit_webrtc import webrtc_streamer, RTCConfiguration, WebRtcMode
 from mediapipe.tasks import python
 from mediapipe.tasks.python import vision
 import av, time, threading, urllib.request
+import math
+
+def draw_live_accuracy_meter(frame, score, x_center, y_center, radius):
+    """Draws a semi-circle RPM gauge on the OpenCV frame."""
+    thickness = 12
+    
+    # 1. Draw the colored zones (OpenCV angles go clockwise: 180 is left, 360 is right)
+    # Red: 0-50% -> 180° to 270°
+    cv2.ellipse(frame, (x_center, y_center), (radius, radius), 0, 180, 270, (0, 0, 255), thickness)
+    # Yellow: 51-80% -> 270° to 324°
+    cv2.ellipse(frame, (x_center, y_center), (radius, radius), 0, 270, 324, (0, 255, 255), thickness)
+    # Green: 81-100% -> 324° to 360°
+    cv2.ellipse(frame, (x_center, y_center), (radius, radius), 0, 324, 360, (0, 255, 0), thickness)
+    
+    # 2. Draw the Needle (Map score 0-100 to degrees 180-360)
+    needle_angle_deg = 180 + (score / 100.0) * 180
+    needle_angle_rad = math.radians(needle_angle_deg)
+    
+    needle_length = radius - 5
+    tip_x = int(x_center + needle_length * math.cos(needle_angle_rad))
+    tip_y = int(y_center + needle_length * math.sin(needle_angle_rad))
+    
+    # Draw needle and center pivot
+    cv2.line(frame, (x_center, y_center), (tip_x, tip_y), (255, 255, 255), 3)
+    cv2.circle(frame, (x_center, y_center), 6, (200, 200, 200), -1)
+    
+    # 3. Add text label
+    cv2.putText(frame, f"{int(score)}%", (x_center - 20, y_center + 25), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
+    
+    return frame
 
 st.set_page_config(page_title="Cureocity AI Trainer Pro", layout="wide", page_icon="🏋️")
 
@@ -74,6 +104,10 @@ class TextToSpeech:
         except Exception:
             engine = None
             st.session_state.engine_ready = False
+
+    def clear_queue(self):
+        with self.queue.mutex:
+            self.queue.queue.clear()
 
     def speak(self, text):
         current_time = time.time()
@@ -190,6 +224,7 @@ class VideoProcessor:
         self.last_rep_quality = 100
         self.frame_count = 0
         self.last_results = None
+        self.smoothed_score = 100
 
     def draw_ui_text(self, img, text, pos, font_scale, color, thickness):
         cv2.putText(img, text, (pos[0]+2, pos[1]+2), cv2.FONT_HERSHEY_DUPLEX, font_scale, (0, 0, 0), thickness+1, cv2.LINE_AA)
@@ -280,13 +315,14 @@ class VideoProcessor:
                     else: self.prev_pts = (1 - self.alpha) * self.prev_pts + self.alpha * curr_pts
                     pts = self.prev_pts.astype(int)
 
-                    conn = [(11,13), (13,15), (12,14), (14,16), (23,25), (25,27), (24,26), (26,28), (11,12), (23,24)]
-                    for s, e in conn:
-                        if lm[s].visibility > 0.5 and lm[e].visibility > 0.5:
-                            cv2.line(img, (pts[s][0], pts[s][1]), (pts[e][0], pts[e][1]), (255, 255, 255), 2)
-                    for i, p in enumerate(pts[11:29]):
-                        if lm[i+11].visibility > 0.5:
-                            cv2.circle(img, (p[0], p[1]), 3, (255, 255, 0), -1)
+                    if self.shared_state.get('show_skeleton', True):
+                        conn = [(11,13), (13,15), (12,14), (14,16), (23,25), (25,27), (24,26), (26,28), (11,12), (23,24)]
+                        for s, e in conn:
+                            if lm[s].visibility > 0.5 and lm[e].visibility > 0.5:
+                                cv2.line(img, (pts[s][0], pts[s][1]), (pts[e][0], pts[e][1]), (255, 255, 255), 2)
+                        for i, p in enumerate(pts[11:29]):
+                            if lm[i+11].visibility > 0.5:
+                                cv2.circle(img, (p[0], p[1]), 3, (255, 255, 0), -1)
 
                     self.engine.current_exercise = self.exercise_type
                     try:
@@ -444,11 +480,20 @@ class VideoProcessor:
             elif "Start Rep" in stable_feedback:
                 audio_to_speak = "Start rep."
 
-            if audio_to_speak and audio_to_speak != getattr(self, 'last_queued_audio', ''):
-                try: 
-                    tts_engine.speak(audio_to_speak)
-                    self.last_queued_audio = audio_to_speak
+            current_reps = self.shared_state.get('reps', 0)
+            
+            # Flush queue if session ended
+            if not self.shared_state.get('session_active', True):
+                try: tts_engine.clear_queue()
                 except: pass
+                
+            if audio_to_speak and audio_to_speak != getattr(self, 'last_queued_audio', ''):
+                is_repetitive = any(prompt in audio_to_speak for prompt in ["Start rep", "Ready"])
+                if not (is_repetitive and current_reps > 0):
+                    try: 
+                        tts_engine.speak(audio_to_speak)
+                        self.last_queued_audio = audio_to_speak
+                    except: pass
             if not audio_to_speak:
                 self.last_queued_audio = ""
 
@@ -457,38 +502,36 @@ class VideoProcessor:
             # --- 3. RENDER LIVE HUD ON VIDEO FRAME ---
             # ==========================================
 
-            # TOP LEFT: Reps & Live Score
-            self.draw_ui_text(img, display_value, (30, 50), 0.9, (255, 200, 0), 2) 
-            
-            q_val = quality_score if state else 100
-            quality_display = f"Live Score: {q_val:.0f}%" if ex != "Plank" else f"FORM: {q_val}/100"
-            q_color = (0, 255, 0) if q_val > 80 else ((0, 165, 255) if q_val > 50 else (0, 0, 255))
-            self.draw_ui_text(img, quality_display, (30, 80), 0.7, q_color, 2)
+            # EMA Smoothing Calculation
+            self.smoothed_score = (0.45 * quality_score) + (0.55 * self.smoothed_score)
+            self.smoothed_score = max(0, min(100, self.smoothed_score))
 
-            # TOP RIGHT: Completion Metrics (TUT, Depth, Symmetry)
-            tut = self.shared_state.get("total_tut", 0)
-            depths = self.shared_state.get("depth_history", [])
-            avg_depth = sum(depths)/len(depths) if depths else 0
-            sym = self.shared_state.get("symmetry_score", 100)
+            # TOP-RIGHT: Rep Count
+            t_size_rep = cv2.getTextSize(display_value, cv2.FONT_HERSHEY_DUPLEX, 1.2, 3)[0]
+            rep_x = w - 250
+            rep_y = 70
+            self.draw_ui_text(img, display_value, (rep_x, rep_y), 1.2, (255, 200, 0), 3)
 
-            self.draw_ui_text(img, f"Time Under Tension: {tut:.1f}s", (w - 280, 40), 0.6, (255, 255, 255), 1)
-            self.draw_ui_text(img, f"Avg Depth: {avg_depth:.1f} deg", (w - 280, 70), 0.6, (255, 255, 255), 1)
-            self.draw_ui_text(img, f"Symmetry: {sym:.0f}%", (w - 280, 100), 0.6, (255, 255, 255), 1)
-
-            # LEFT SIDE: Active Errors List (Appears below Live Score)
-            if current_errors:
-                self.draw_ui_text(img, "ACTIVE ERRORS:", (30, 130), 0.6, (0, 0, 255), 2)
-                y_offset = 160
-                for error_text in current_errors:
-                    self.draw_ui_text(img, f"- {error_text}", (30, y_offset), 0.5, (0, 165, 255), 1)
-                    y_offset += 25
-
-            # BOTTOM CENTER: Current Feedback Instruction
+            # TOP CENTER: Current Feedback Instruction
             if time.time() < self.feedback_expiry:
                 f_color = (0, 255, 0) if any(x in self.display_feedback for x in ["GOOD", "COMPLETE"]) else (255, 255, 255)
                 t_size = cv2.getTextSize(self.display_feedback, cv2.FONT_HERSHEY_DUPLEX, 0.7, 2)[0]
                 text_x = max(10, (w - t_size[0]) // 2)
-                self.draw_ui_text(img, self.display_feedback, (text_x, h - 35), 0.7, f_color, 2)
+                self.draw_ui_text(img, self.display_feedback, (text_x, 40), 0.7, f_color, 2)
+
+            # LEFT SIDE: Active Errors List
+            if current_errors:
+                self.draw_ui_text(img, "ACTIVE ERRORS:", (30, 80), 0.6, (0, 0, 255), 2)
+                y_offset = 110
+                for error_text in current_errors:
+                    self.draw_ui_text(img, f"- {error_text}", (30, y_offset), 0.5, (0, 165, 255), 1)
+                    y_offset += 25
+                    
+            try:
+                # Add Live RPM Gauge (Top-Right, below rep counter)
+                draw_live_accuracy_meter(img, self.smoothed_score, w - 120, 190, 70)
+            except Exception as e:
+                print("Gauge error:", e)
 
             return av.VideoFrame.from_ndarray(img, format="bgr24")
         
@@ -620,8 +663,16 @@ if st.session_state.get('selected_exercise') == "Calibrate_New" and 'engine' in 
             st.rerun()
 
 
+st.sidebar.markdown("---")
+# Skeleton Overlay Toggle
+if 'show_skeleton' not in st.session_state.shared_state:
+    st.session_state.shared_state['show_skeleton'] = True
+
+st.session_state.shared_state['show_skeleton'] = st.sidebar.toggle("Show Skeleton Overlay", value=st.session_state.shared_state['show_skeleton'])
+
 with st.sidebar.expander("Instructions"):
     st.markdown("""
+    **Squat Setup:** Stand at a 45-degree angle to the camera for optimal tracking.
     **Lighting:** Test in both bright and low-light conditions.
     * **Form Variation:** Perform both "Expert" ($>105^{\circ}$) and "Partial" reps to help the AI learn the difference. 
     * **Voice Test:** Keep volume up to test the Voice Feedback System cues.
@@ -638,160 +689,168 @@ if 'engine' in st.session_state and hasattr(st.session_state.engine, 'logger') a
                 mime="text/csv"
             )
 
-left, right = st.columns([3, 1])
 active_ex = st.session_state.selected_exercise
 
 if use_native:
-    with left:
-        st.info("📷 Native Window Running... Check your taskbar if hidden.")
-        st.warning("Press 'q' inside the camera window to stop.")
+    st.info("📷 Native Window Running... Check your taskbar if hidden.")
+    st.warning("Press 'q' inside the camera window to stop.")
+    
+    stop_button = st.button("Stop Native Camera")
+    
+    if st.button("Start Native Camera"):
+        cap = cv2.VideoCapture(0)
         
-        stop_button = st.button("Stop Native Camera")
+        # Re-init engine for local session
+        local_engine = ExerciseEngine(logger=None)
+        local_engine.current_exercise = active_ex
         
-        if st.button("Start Native Camera"):
-            cap = cv2.VideoCapture(0)
-            
-            # Re-init engine for local session
-            local_engine = ExerciseEngine(logger=None)
-            local_engine.current_exercise = active_ex
-            
-            # Load local landmarker for native mode
-            # Initialize Native Landmarker
-            base_options = python.BaseOptions(model_asset_path=MODEL_PATH)
-            options = vision.PoseLandmarkerOptions(
-                base_options=base_options,
-                running_mode=vision.RunningMode.VIDEO
-            )
-            native_landmarker = vision.PoseLandmarker.create_from_options(options)
+        # Load local landmarker for native mode
+        # Initialize Native Landmarker
+        base_options = python.BaseOptions(model_asset_path=MODEL_PATH)
+        options = vision.PoseLandmarkerOptions(
+            base_options=base_options,
+            running_mode=vision.RunningMode.VIDEO
+        )
+        native_landmarker = vision.PoseLandmarker.create_from_options(options)
 
-            st_frame = st.empty()
-            
-            frame_idx = 0
-            while cap.isOpened():
-                try:
-                    ret, frame = cap.read()
-                    if not ret: break
-                    
-                    frame_idx += 1
-                    
-                    # Flip for mirror effect
-                    img = cv2.flip(frame, 1)
-                    
-                    # Skip detection every other frame for performance
-                    if frame_idx % 2 != 0:
-                        cv2.imshow("Trainer Native - Press 'q' to Quit", img)
-                        if cv2.waitKey(1) & 0xFF == ord('q'): break
-                        time.sleep(0.01)
-                        continue
-
-                    h, w = img.shape[:2]
-                    
-                    # AI Processing
-                    try:
-                        ai_img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
-                        mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=ai_img)
-                        timestamp_native = int(time.time() * 1000)
-                        results = native_landmarker.detect_for_video(mp_image, timestamp_native)
-                    except Exception as ai_err:
-                        print(f"AI Detection Error: {ai_err}")
-                        continue
-                    
-                    display_txt = "Ready"
-                    
-                    if results.pose_landmarks:
-                        lm = results.pose_landmarks[0]
-                        
-                        # Draw Skeleton (Only if visible)
-                        points = []
-                        for l in lm:
-                            points.append((int(l.x * w), int(l.y * h)))
-                        
-                        conn = [(11,13), (13,15), (12,14), (14,16), (23,25), (25,27), (24,26), (26,28), (11,12), (23,24)]
-                        for s, e in conn:
-                            if lm[s].visibility > 0.5 and lm[e].visibility > 0.5:
-                                cv2.line(img, points[s], points[e], (255, 255, 255), 2)
-                        
-                        # Engine
-                        local_engine.current_exercise = active_ex
-                        try:
-                            state, feedback, angle, progress = local_engine.process(lm)
-                            display_txt = f"{feedback} | {int(angle)} deg"
-                            
-                            # Progress Bar
-                            cv2.rectangle(img, (50, 100), (50, 400), (200, 200, 200), 2)
-                            bar_h = int(300 * (progress / 100))
-                            cv2.rectangle(img, (50, 400 - bar_h), (50, 400), (0, 255, 0), -1)
-                            
-                        except Exception as e:
-                            print(f"Engine Logic Error: {e}")
-                            display_txt = "Engine Error"
-                    
-                    # UI Text
-                    cv2.putText(img, display_txt, (30, h - 30), cv2.FONT_HERSHEY_DUPLEX, 0.8, (0, 255, 255), 2)
-                    
-                    try:
-                        cv2.imshow("Trainer Native - Press 'q' to Quit", img)
-                        if cv2.waitKey(1) & 0xFF == ord('q'):
-                            break
-                    except:
-                        # Fallback
-                        st_frame.image(img, channels="BGR")
-                    
-                    # Yield to UI
+        st_frame = st.empty()
+        
+        frame_idx = 0
+        smoothed_score_native = 100
+        while cap.isOpened():
+            try:
+                ret, frame = cap.read()
+                if not ret: break
+                
+                frame_idx += 1
+                
+                # Flip for mirror effect
+                img = cv2.flip(frame, 1)
+                
+                # Skip detection every other frame for performance
+                if frame_idx % 2 != 0:
+                    cv2.imshow("Trainer Native - Press 'q' to Quit", img)
+                    if cv2.waitKey(1) & 0xFF == ord('q'): break
                     time.sleep(0.01)
+                    continue
 
-                except Exception as loop_crash:
-                    print(f"Native Loop Crash: {loop_crash}")
-                    time.sleep(0.5)
-            
-            cap.release()
-            cv2.destroyAllWindows()
-            native_landmarker.close()
+                h, w = img.shape[:2]
+                
+                # AI Processing
+                try:
+                    ai_img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+                    mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=ai_img)
+                    timestamp_native = int(time.time() * 1000)
+                    results = native_landmarker.detect_for_video(mp_image, timestamp_native)
+                except Exception as ai_err:
+                    print(f"AI Detection Error: {ai_err}")
+                    continue
+                
+                display_txt = "Ready"
+                
+                if results.pose_landmarks:
+                    lm = results.pose_landmarks[0]
+                    
+                    # Draw Skeleton (Only if visible)
+                    points = []
+                    for l in lm:
+                        points.append((int(l.x * w), int(l.y * h)))
+                    
+                    conn = [(11,13), (13,15), (12,14), (14,16), (23,25), (25,27), (24,26), (26,28), (11,12), (23,24)]
+                    for s, e in conn:
+                        if lm[s].visibility > 0.5 and lm[e].visibility > 0.5:
+                            cv2.line(img, points[s], points[e], (255, 255, 255), 2)
+                    
+                    # Engine
+                    local_engine.current_exercise = active_ex
+                    try:
+                        state, feedback, angle, progress = local_engine.process(lm)
+                        display_txt = f"{feedback} | {int(angle)} deg"
+                        
+                        # Progress Bar
+                        cv2.rectangle(img, (50, 100), (50, 400), (200, 200, 200), 2)
+                        bar_h = int(300 * (progress / 100))
+                        cv2.rectangle(img, (50, 400 - bar_h), (50, 400), (0, 255, 0), -1)
+                        
+                        # EMA Smoothing
+                        smoothed_score_native = (0.45 * progress) + (0.55 * smoothed_score_native)
+                        smoothed_score_native = max(0, min(100, smoothed_score_native))
+                        # Add Live RPM Gauge too for native window (Top-Right)
+                        draw_live_accuracy_meter(img, smoothed_score_native, img.shape[1] - 120, 190, 70)
+                            
+                    except Exception as e:
+                        print(f"Engine Logic Error: {e}")
+                        display_txt = "Engine Error"
+                
+                # UI Text
+                cv2.putText(img, display_txt, (30, h - 30), cv2.FONT_HERSHEY_DUPLEX, 0.8, (0, 255, 255), 2)
+                
+                try:
+                    cv2.imshow("Trainer Native - Press 'q' to Quit", img)
+                    if cv2.waitKey(1) & 0xFF == ord('q'):
+                        break
+                except:
+                    # Fallback
+                    st_frame.image(img, channels="BGR")
+                
+                # Yield to UI
+                time.sleep(0.01)
+
+            except Exception as loop_crash:
+                print(f"Native Loop Crash: {loop_crash}")
+                time.sleep(0.5)
+        
+        cap.release()
+        cv2.destroyAllWindows()
+        native_landmarker.close()
 
 else:
-    with left:
-        webrtc_ctx = webrtc_streamer(
-            key=f"coach-{active_ex}",
-            mode=WebRtcMode.SENDRECV,
-            rtc_configuration={"iceServers": [{"urls": ["stun:stun.l.google.com:19302"]}]},
-            media_stream_constraints={"video": True, "audio": False},
-            video_processor_factory=lambda: VideoProcessor(
-                MODEL_PATH, engine, active_ex, lock, shared_state
-            ),
-            async_processing=True
-        )
+    webrtc_ctx = webrtc_streamer(
+        key=f"coach-{active_ex}",
+        mode=WebRtcMode.SENDRECV,
+        rtc_configuration={"iceServers": [{"urls": ["stun:stun.l.google.com:19302"]}]},
+        media_stream_constraints={"video": True, "audio": False},
+        video_processor_factory=lambda: VideoProcessor(
+            MODEL_PATH, engine, active_ex, lock, shared_state
+        ),
+        async_processing=True
+    )
 
-with right:
-    st.subheader(f"Demo: {active_ex}")
-    # Display your local demo video
-    v_file = DEMO_VIDEOS.get(active_ex)
-    if v_file and os.path.exists(v_file):
-        st.video(v_file)
-    else:
-        st.info("No demo video available for this exercise.")
-    
-    st.markdown("---")
-    st.subheader("Live Metrics")
-    
-    if not use_native:
-        metrics_container = st.container()
+st.subheader(f"Demo: {active_ex}")
+# Display your local demo video
+v_file = DEMO_VIDEOS.get(active_ex)
+if v_file and os.path.exists(v_file):
+    st.video(v_file)
+else:
+    st.info("No demo video available for this exercise.")
+            
+# --- POST-WORKOUT DASHBOARD ---
+if not st.session_state.shared_state.get("session_active", True) and st.session_state.shared_state.get("reps", 0) > 0:
+    @st.dialog("Post-Workout Summary")
+    def post_workout_dashboard():
+        st.balloons()
+        st.subheader("Workout Complete!")
         
-        with metrics_container:
-            col1, col2 = st.columns(2)
-            col1.metric("Timer" if active_ex == "Plank" else "Reps", st.session_state.shared_state.get("reps", 0))
-            col2.metric("Live Score", f"{st.session_state.shared_state.get('quality', 100):.0f}%")
+        col1, col2, col3 = st.columns(3)
+        col1.metric("Total Reps", st.session_state.shared_state.get("reps", 0))
+        col2.metric("Total Time under Tension", f"{st.session_state.shared_state.get('total_tut', 0):.1f}s")
+        col3.metric("Symmetry Score", f"{st.session_state.shared_state.get('symmetry_score', 100):.0f}%")
+        
+        depths = st.session_state.shared_state.get("depth_history", [])
+        avg_depth = sum(depths)/len(depths) if depths else 0
+        st.metric("Avg Depth Angle", f"{avg_depth:.1f}°")
+        
+        history = st.session_state.shared_state.get("session_history", [])
+        if history:
+            green_reps = len([r for r in history if r['category'] == 'Green'])
+            yellow_reps = len([r for r in history if r['category'] == 'Yellow'])
+            red_reps = len([r for r in history if r['category'] == 'Red'])
             
-            st.markdown("**Session Stats**")
-            tut = st.session_state.shared_state.get("total_tut", 0)
-            st.text(f"⏱️ Time Under Tension: {tut:.1f}s")
+            st.markdown("### Rep Quality Breakdown")
+            st.success(f"🟩 Perfect Form (Green): {green_reps}")
+            st.warning(f"🟨 Needs Correction (Yellow): {yellow_reps}")
+            st.error(f"🟥 Bad Form (Red): {red_reps}")
             
-            depths = st.session_state.shared_state.get("depth_history", [])
-            avg_depth = sum(depths)/len(depths) if depths else 0
-            st.text(f"📉 Avg Depth Angle: {avg_depth:.1f}°")
-            
-            sym = st.session_state.shared_state.get("symmetry_score", 100)
-            st.text(f"⚖️ Symmetry Score: {sym:.0f}%")
-
-            errors = st.session_state.shared_state.get("active_errors", [])
-            if errors:
-                st.error("⚠️ Form Corrections:\n" + "\n".join([f"- {e}" for e in errors]))
+    post_workout_dashboard()
+    # Reset so it doesn't pop up infinitely
+    st.session_state.shared_state["reps"] = 0

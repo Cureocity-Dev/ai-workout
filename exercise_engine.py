@@ -168,8 +168,19 @@ class ExerciseEngine:
             # so 'self.quality.score' holds the final score for this rep.
             self.last_rep_quality = self.quality.score 
             
+            # --- NEW: Categorize Rep Storage ---
+            if 'session_history' not in self.state_data:
+                self.state_data['session_history'] = []
+            
+            category = "Red"
+            if self.last_rep_quality > 80:
+                category = "Green"
+            elif self.last_rep_quality > 50:
+                category = "Yellow"
+                
+            self.state_data['session_history'].append({"rep": current_count, "category": category})
+            
             # Logging handled in app.py to prevent race conditions
-            pass
         self.state_data[f"{self.current_exercise}_last_logged"] = current_count
 
         # --- NEW: TARGET GOAL AUTO-STOP LOGIC ---
