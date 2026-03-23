@@ -132,10 +132,11 @@ class ExerciseEngine:
             config = self.custom_exercises.get(ex_name)
             if config:
                 from exercise_modules import process_custom_exercise
-                return process_custom_exercise(landmarks, self.state_data, self.quality, config, self.logger)
-            return self.state_data, "Error: Config not found", 0, 0
-
-        if self.current_exercise == "Squats":
+                res = process_custom_exercise(landmarks, self.state_data, self.quality, config, self.logger)
+            else:
+                return self.state_data, "Error: Config not found", 0, 0
+                
+        elif self.current_exercise == "Squats":
             res = process_squat(landmarks, self.state_data, self.quality, self.logger)
         elif self.current_exercise == "Bicep Curls":
             res = process_bicep(landmarks, self.state_data, self.quality, self.logger)
@@ -144,10 +145,10 @@ class ExerciseEngine:
         elif self.current_exercise == "Plank":
             state, feedback, angle, _ = process_plank(landmarks, self.state_data, self.quality)
             if self.logger:
-                # Plank logging handled differently usually, but let's log attempts
                 self.logger.log_ml_rep(landmarks, "Expert", self.current_exercise, 0, state.get('plank_timer'), angle, angle, 100, 1.0, True)
             return state, feedback, angle, 100
-        else: return self.state_data, "Select Exercise", 0, 0
+        else: 
+            return self.state_data, "Select Exercise", 0, 0
 
         state, feedback, angle, depth_score = res
         if depth_score > 0: 
@@ -159,9 +160,9 @@ class ExerciseEngine:
         if self.current_exercise == "Squats": current_count = state.get('squat_count', 0)
         elif self.current_exercise == "Bicep Curls": current_count = state.get('bicep_curl_count', 0)
         elif self.current_exercise == "Push-ups": current_count = state.get('pushup_count', 0)
+        elif self.current_exercise.startswith("Custom:"): current_count = state.get('custom_count', 0) # <--- ADDED THIS LINE
         
         prev_count = self.state_data.get(f"{self.current_exercise}_last_logged", 0)
-        
         if current_count > prev_count:
             # REP COMPLETED!
             # The quality object has just been penalized in 'exercise_modules' 
@@ -201,10 +202,11 @@ class ExerciseEngine:
             # If they hit the target reps (or plank seconds), kill the session!
             if current_val >= self.target_goal:
                 self.state_data['session_active'] = False
-                feedback = "SESSION ENDED"
+                final_score = int(self.last_rep_quality)
+                feedback = f"SESSION ENDED. Congratulations! You completed your goal of {int(self.target_goal)} reps. Your final quality score was {final_score} percent."
 
         # --- PACK ERRORS INTO STATE ---
         if isinstance(state, dict):
             state["errors"] = self.quality.active_errors
 
-        return state, feedback, angle, self.last_rep_quality
+        return state, feedback, angle, self.quality.score

@@ -440,7 +440,7 @@ class VideoProcessor:
                 self.prev_pts = None 
                 state = {} 
                 angle = 0
-                quality_score = 0
+                quality_score = getattr(self, 'last_rep_quality', 100)
                 stable_feedback = ""
 
             # --- 1. PREPARE BASIC METRICS ---
@@ -502,8 +502,10 @@ class VideoProcessor:
             # --- 3. RENDER LIVE HUD ON VIDEO FRAME ---
             # ==========================================
 
-            # EMA Smoothing Calculation
-            self.smoothed_score = (0.45 * quality_score) + (0.55 * self.smoothed_score)
+            # EMA Smoothing Calculation - Only update if the engine is feeding an active score
+            if quality_score > 0:
+                self.smoothed_score = (0.45 * quality_score) + (0.55 * self.smoothed_score)
+            
             self.smoothed_score = max(0, min(100, self.smoothed_score))
 
             # TOP-RIGHT: Rep Count
@@ -762,19 +764,18 @@ if use_native:
                             cv2.line(img, points[s], points[e], (255, 255, 255), 2)
                     
                     # Engine
+                    # Engine
                     local_engine.current_exercise = active_ex
                     try:
-                        state, feedback, angle, progress = local_engine.process(lm)
+                        # FIXED: Unpack as quality_score to match WebRTC
+                        state, feedback, angle, quality_score = local_engine.process(lm)
                         display_txt = f"{feedback} | {int(angle)} deg"
                         
-                        # Progress Bar
-                        cv2.rectangle(img, (50, 100), (50, 400), (200, 200, 200), 2)
-                        bar_h = int(300 * (progress / 100))
-                        cv2.rectangle(img, (50, 400 - bar_h), (50, 400), (0, 255, 0), -1)
-                        
-                        # EMA Smoothing
-                        smoothed_score_native = (0.45 * progress) + (0.55 * smoothed_score_native)
+                        # EMA Smoothing - Apply the same idle-fix here
+                        if quality_score > 0:
+                            smoothed_score_native = (0.45 * quality_score) + (0.55 * smoothed_score_native)
                         smoothed_score_native = max(0, min(100, smoothed_score_native))
+                        
                         # Add Live RPM Gauge too for native window (Top-Right)
                         draw_live_accuracy_meter(img, smoothed_score_native, img.shape[1] - 120, 190, 70)
                             
