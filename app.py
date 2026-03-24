@@ -361,16 +361,7 @@ class VideoProcessor:
                     else:
                         symmetry = 100
 
-                    # --- NEW: CALCULATE ACTIVE ERRORS & SYMMETRY ---
-                    current_errors = state.get("errors", []) if state else []
-                    
-                    if lm:
-                        # Compare left and right shoulder/hip heights
-                        left_y = (lm[11].y + lm[23].y) / 2
-                        right_y = (lm[12].y + lm[24].y) / 2
-                        symmetry = max(0, 100 - (abs(left_y - right_y) * 500))
-                    else:
-                        symmetry = 100
+                
 
                     # --- UPDATE SHARED STATE FOR MAIN UI ---
                     with self.lock:
@@ -411,8 +402,6 @@ class VideoProcessor:
                             min_angle = state.get("min_angle", 0)
                             if min_angle > 0:
                                 self.shared_state["depth_history"].append(min_angle)
-
-                            max_angle = state.get("max_angle", 0)
 
                             max_angle = state.get("max_angle", 0)
                             
@@ -503,9 +492,11 @@ class VideoProcessor:
             # ==========================================
 
             # EMA Smoothing Calculation - Only update if the engine is feeding an active score
-            if quality_score > 0:
-                self.smoothed_score = (0.45 * quality_score) + (0.55 * self.smoothed_score)
-            
+            # Read the locked-in score from the completed rep 
+            target_score = state.get("final_score", 100) if state else 100
+
+            # EMA Smoothing - Sweeps smoothly to the new grade when a rep completes
+            self.smoothed_score = (0.15 * target_score) + (0.85 * self.smoothed_score)
             self.smoothed_score = max(0, min(100, self.smoothed_score))
 
             # TOP-RIGHT: Rep Count
@@ -771,9 +762,11 @@ if use_native:
                         state, feedback, angle, quality_score = local_engine.process(lm)
                         display_txt = f"{feedback} | {int(angle)} deg"
                         
-                        # EMA Smoothing - Apply the same idle-fix here
-                        if quality_score > 0:
-                            smoothed_score_native = (0.45 * quality_score) + (0.55 * smoothed_score_native)
+                        # Read the locked-in score from the completed rep
+                        target_score_native = state.get("final_score", 100) if state else 100
+                        
+                        # EMA Smoothing - Sweeps smoothly to the exact grade
+                        smoothed_score_native = (0.15 * target_score_native) + (0.85 * smoothed_score_native)
                         smoothed_score_native = max(0, min(100, smoothed_score_native))
                         
                         # Add Live RPM Gauge too for native window (Top-Right)

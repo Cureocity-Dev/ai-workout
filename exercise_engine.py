@@ -89,7 +89,6 @@ class ExerciseEngine:
 
         # Normal Processing
 
-        self.quality = FormQuality()
 
         # --- 1. NEW: AUTO-CALIBRATION RECORDER (REP-BASED) ---
         # --- 1. NEW: UI-BUTTON CALIBRATION (CTO PRESS/BURPEE FIX) ---
@@ -160,16 +159,15 @@ class ExerciseEngine:
         if self.current_exercise == "Squats": current_count = state.get('squat_count', 0)
         elif self.current_exercise == "Bicep Curls": current_count = state.get('bicep_curl_count', 0)
         elif self.current_exercise == "Push-ups": current_count = state.get('pushup_count', 0)
-        elif self.current_exercise.startswith("Custom:"): current_count = state.get('custom_count', 0) # <--- ADDED THIS LINE
+        elif self.current_exercise.startswith("Custom:"): current_count = state.get('custom_count', 0) 
         
         prev_count = self.state_data.get(f"{self.current_exercise}_last_logged", 0)
+        
         if current_count > prev_count:
             # REP COMPLETED!
-            # The quality object has just been penalized in 'exercise_modules' 
-            # so 'self.quality.score' holds the final score for this rep.
             self.last_rep_quality = self.quality.score 
             
-            # --- NEW: Categorize Rep Storage ---
+            # --- Categorize Rep Storage ---
             if 'session_history' not in self.state_data:
                 self.state_data['session_history'] = []
             
@@ -181,10 +179,14 @@ class ExerciseEngine:
                 
             self.state_data['session_history'].append({"rep": current_count, "category": category})
             
-            # Logging handled in app.py to prevent race conditions
+        # Logging handled in app.py to prevent race conditions
         self.state_data[f"{self.current_exercise}_last_logged"] = current_count
+        
+        # --- FIX: Reset memory ONLY after a rep completes ---
+        if current_count > prev_count:
+            self.quality = FormQuality()
 
-        # --- NEW: TARGET GOAL AUTO-STOP LOGIC ---
+        # --- TARGET GOAL AUTO-STOP LOGIC ---
         if self.state_data.get('session_active', False) and self.target_goal > 0:
             current_val = 0
             ex = self.current_exercise
@@ -208,5 +210,7 @@ class ExerciseEngine:
         # --- PACK ERRORS INTO STATE ---
         if isinstance(state, dict):
             state["errors"] = self.quality.active_errors
+            # FIX: Send the locked-in score to the frontend!
+            state["final_score"] = getattr(self, 'last_rep_quality', 100)
 
         return state, feedback, angle, self.quality.score
