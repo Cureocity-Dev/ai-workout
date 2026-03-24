@@ -169,23 +169,39 @@ def process_bicep(lm, state_data, quality, logger=None):
     r_angle = calculate_angle_2d(lm[12], lm[14], lm[16])
     angle = (l_angle + r_angle) / 2
     
-    # Updates
-    reps, fb, prog = curl_counter.update(angle)
-    
-    # Speed Check
+    # Speed Check (Execute prior to gating logic to ensure current frame penalty applies)
     current_time = time.time()
-    last_time = state_data.get('last_time', current_time)
-    last_angle = state_data.get('last_angle', angle)
     
-    if current_time - last_time > 0:
-        speed = abs(angle - last_angle) / (current_time - last_time)
-        if speed > 200:
-            # --- NEW: ADD FORM ERROR TEXT ---
-            quality.penalize(10, "Momentum Error: Control the weight, don't swing.")
-            fb += " (Slow down, keep elbows pinned!)"
+    # Robust Speed Calculation over a 0.2s window to avoid noise jitter instantly resetting reps
+    angle_history = state_data.setdefault('bicep_angle_hist', [])
+    angle_history.append((current_time, angle))
+    angle_history = [x for x in angle_history if current_time - x[0] <= 0.2]
+    state_data['bicep_angle_hist'] = angle_history
+    
+    if len(angle_history) >= 2:
+        dt = current_time - angle_history[0][0]
+        if dt > 0.05: # Only evaluate if window is wide enough
+            speed = abs(angle - angle_history[0][1]) / dt
+            is_lifting = angle < angle_history[0][1] # Angle decreases from 160(down) to 50(up)
             
-    state_data['last_time'] = current_time
-    state_data['last_angle'] = angle
+            # Only penalize severe momentum (swinging) on the way up.
+            if is_lifting and speed > 250:
+                quality.penalize(10, "Momentum Error: Control the weight, don't swing.")
+
+    # Determine if a critical error is currently happening (e.g., Shoulder Sway/Momentum)
+    # Using the existing "Momentum Error" string that this script pushes to quality
+    is_cheating = quality.score < 60 or "Momentum Error: Control the weight, don't swing." in quality.active_errors
+
+    # ONLY update the rep counter if they are not cheating
+    if not is_cheating:
+        # Allow the counter state machine to progress
+        reps, fb, prog = curl_counter.update(angle)
+    else:
+        # Force the counter state machine to reset so they have to start the rep over
+        curl_counter.state = "START" 
+        reps = curl_counter.reps
+        fb = "Form Error: Rep Reset (Slow down!)"
+        prog = 0
 
     state_data['bicep_curl_count'] = reps
     return state_data, f"{fb} ({int(angle)}°)", angle, prog
