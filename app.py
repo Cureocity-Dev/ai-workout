@@ -364,9 +364,13 @@ class VideoProcessor:
                 
 
                     # --- UPDATE SHARED STATE FOR MAIN UI ---
+                    # --- UPDATE SHARED STATE FOR MAIN UI ---
                     with self.lock:
                         self.shared_state["active_errors"] = current_errors
                         self.shared_state["symmetry_score"] = symmetry
+                        
+                        # FIX: Tell the UI that the session has ended!
+                        self.shared_state["session_active"] = state.get("session_active", True) 
                         
                         if self.exercise_type == "Plank":
                             self.shared_state["timer"] = state.get('plank_timer', 0.0)
@@ -697,8 +701,21 @@ if use_native:
         local_engine = ExerciseEngine(logger=None)
         local_engine.current_exercise = active_ex
         
+        # --- BULLETPROOF FIXES ---
+        local_engine.state_data["session_active"] = True 
+        local_engine.target_goal = target_val 
+        
+        # 1. FORCE WIPE ENGINE MEMORY (Kills the "starts at 3" bug)
+        local_engine.state_data['squat_count'] = 0
+        local_engine.state_data['bicep_curl_count'] = 0
+        local_engine.state_data['pushup_count'] = 0
+        local_engine.state_data['custom_count'] = 0
+        
+        # 2. Wipe the Streamlit memory so it starts fresh at 0
+        st.session_state.shared_state["reps"] = 0
+        st.session_state.shared_state["session_active"] = True
+        
         # Load local landmarker for native mode
-        # Initialize Native Landmarker
         base_options = python.BaseOptions(model_asset_path=MODEL_PATH)
         options = vision.PoseLandmarkerOptions(
             base_options=base_options,
@@ -710,17 +727,16 @@ if use_native:
         
         frame_idx = 0
         smoothed_score_native = 100
+        highest_reps = 0
+        
         while cap.isOpened():
             try:
                 ret, frame = cap.read()
                 if not ret: break
                 
                 frame_idx += 1
-                
-                # Flip for mirror effect
                 img = cv2.flip(frame, 1)
                 
-                # Skip detection every other frame for performance
                 if frame_idx % 2 != 0:
                     cv2.imshow("Trainer Native - Press 'q' to Quit", img)
                     if cv2.waitKey(1) & 0xFF == ord('q'): break
@@ -729,7 +745,6 @@ if use_native:
 
                 h, w = img.shape[:2]
                 
-                # AI Processing
                 try:
                     ai_img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
                     mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=ai_img)
@@ -744,7 +759,6 @@ if use_native:
                 if results.pose_landmarks:
                     lm = results.pose_landmarks[0]
                     
-                    # Draw Skeleton (Only if visible)
                     points = []
                     for l in lm:
                         points.append((int(l.x * w), int(l.y * h)))
@@ -754,49 +768,90 @@ if use_native:
                         if lm[s].visibility > 0.5 and lm[e].visibility > 0.5:
                             cv2.line(img, points[s], points[e], (255, 255, 255), 2)
                     
-                    # Engine
-                    # Engine
                     local_engine.current_exercise = active_ex
                     try:
-                        # FIXED: Unpack as quality_score to match WebRTC
                         state, feedback, angle, quality_score = local_engine.process(lm)
                         display_txt = f"{feedback} | {int(angle)} deg"
                         
-                        # Read the locked-in score from the completed rep
                         target_score_native = state.get("final_score", 100) if state else 100
-                        
-                        # EMA Smoothing - Sweeps smoothly to the exact grade
                         smoothed_score_native = (0.15 * target_score_native) + (0.85 * smoothed_score_native)
                         smoothed_score_native = max(0, min(100, smoothed_score_native))
                         
-                        # Add Live RPM Gauge too for native window (Top-Right)
                         draw_live_accuracy_meter(img, smoothed_score_native, img.shape[1] - 120, 190, 70)
+                        
+                        # Extract Reps explicitly
+                        current_reps = 0
+                        if active_ex == "Squats": current_reps = state.get('squat_count', 0)
+                        elif active_ex == "Bicep Curls": current_reps = state.get('bicep_curl_count', 0)
+                        elif active_ex == "Push-ups": current_reps = state.get('pushup_count', 0)
+                        elif active_ex.startswith("Custom:"): current_reps = state.get('custom_count', 0)
+                        
+                        # Never let the engine drag the score back down to 0
+                        if current_reps > highest_reps:
+                            highest_reps = current_reps
+                        
+                        # Sync explicitly using our trapped highest number
+                        st.session_state.shared_state["reps"] = highest_reps
+                        
+                        if state.get("min_angle", 0) > 0:
+                            st.session_state.shared_state["depth_history"].append(state.get("min_angle", 0))
+                            
+                        # 3. ZOMBIE WINDOW KILLER: Destroy UI *before* breaking!
+                        if target_val > 0 and highest_reps >= target_val:
+                            st.session_state.shared_state["session_active"] = False
+                            
+                            # Force the OS to close the window immediately
+                            cv2.destroyAllWindows()
+                            for _ in range(5): cv2.waitKey(1) 
+                            
+                            break 
                             
                     except Exception as e:
                         print(f"Engine Logic Error: {e}")
                         display_txt = "Engine Error"
                 
-                # UI Text
                 cv2.putText(img, display_txt, (30, h - 30), cv2.FONT_HERSHEY_DUPLEX, 0.8, (0, 255, 255), 2)
                 
-                try:
-                    cv2.imshow("Trainer Native - Press 'q' to Quit", img)
-                    if cv2.waitKey(1) & 0xFF == ord('q'):
-                        break
-                except:
-                    # Fallback
-                    st_frame.image(img, channels="BGR")
+                # Check if window was already destroyed by the auto-stop
+                if st.session_state.shared_state.get("session_active", True):
+                    try:
+                        cv2.imshow("Trainer Native - Press 'q' to Quit", img)
+                        if cv2.waitKey(1) & 0xFF == ord('q'):
+                            break
+                    except:
+                        st_frame.image(img, channels="BGR")
                 
-                # Yield to UI
                 time.sleep(0.01)
 
             except Exception as loop_crash:
                 print(f"Native Loop Crash: {loop_crash}")
-                time.sleep(0.5)
+                break # Ensure it completely breaks the loop on a crash
         
-        cap.release()
+        # =========================================
+        # 4. THE ULTIMATE ZOMBIE WINDOW KILLER
+        # =========================================
+        print("Workout complete or 'q' pressed. Destroying camera...")
+        
+        if cap is not None:
+            cap.release()
+            
         cv2.destroyAllWindows()
-        native_landmarker.close()
+        
+        # FORCE the operating system to process the close command before Streamlit refreshes
+        for _ in range(10): 
+            cv2.waitKey(10)
+            
+        try:
+            native_landmarker.close()
+        except:
+            pass
+            
+        print("Camera destroyed safely. Checking goal...")
+        
+        # 5. Pop the balloons!
+        if target_val > 0 and st.session_state.shared_state.get("reps", 0) >= target_val:
+            print("Goal met! Rerunning Streamlit UI...")
+            st.rerun()
 
 else:
     webrtc_ctx = webrtc_streamer(
