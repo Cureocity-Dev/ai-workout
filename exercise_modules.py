@@ -199,9 +199,11 @@ def process_squat(lm, state_data, quality, logger=None):
             left_knee, right_knee = lm[25], lm[26]
             left_ankle, right_ankle = lm[27], lm[28]
             if abs(left_knee.x - right_knee.x) < (abs(left_ankle.x - right_ankle.x) * 0.7):
-                # AI COACH FETCHES CUE
                 coach_cue = get_smart_cue("Squats", "knee_valgus")
-                quality.penalize(15, coach_cue) # Send to UI
+                quality.penalize(15, coach_cue) 
+            
+            # --- THE FIX: Save the true depth angle for reporting ---
+            state_data['last_rep_depth'] = final_depth
 
         state_data['min_depth'] = 180
     
@@ -271,6 +273,8 @@ def process_bicep(lm, state_data, quality, logger=None):
             quality.score = int(raw_accuracy)
         else:
             quality.score = max(0, min(100, raw_accuracy))
+            # --- THE FIX: Save the true depth angle for reporting ---
+            state_data['last_rep_depth'] = state_data['current_rep_min_angle']
             
         state_data['current_rep_min_angle'] = 180
 
@@ -318,6 +322,8 @@ def process_pushup(lm, state_data, quality, logger=None):
             quality.score = int(raw_accuracy)
         else:
             quality.score = max(0, min(100, raw_accuracy))
+            # --- THE FIX: Save the true depth angle for reporting ---
+            state_data['last_rep_depth'] = min_ang
             
         state_data['min_pushup_angle'] = 180
 
@@ -400,6 +406,10 @@ def process_custom_exercise(lm, state_data, quality, config, logger=None):
         if abs(achieved - end_th) > abs(bad_th - end_th) * 0.5:
             quality.penalize(30, f"Incomplete ROM: Target is {end_th}°, you hit {int(achieved)}°")
             fb = "Rep Counted (Go Further!)"
+        
+        # --- THE FIX: Save the true depth angle for reporting ---
+        state_data['last_rep_depth'] = achieved
+        state_data['custom_extreme_angle'] = angle
             
         state_data['custom_extreme_angle'] = angle 
         

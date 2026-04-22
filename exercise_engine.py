@@ -205,9 +205,10 @@ class ExerciseEngine:
         if current_count > prev_count:
             self.last_rep_quality = self.quality.score 
             
-            # --- Depth Tracking ---
+            # --- THE FIX: Use the captured PEAK depth, not the finishing angle ---
+            actual_depth = state.get('last_rep_depth', angle)
             if 'depth_history' not in self.state_data: self.state_data['depth_history'] = []
-            self.state_data['depth_history'].append(angle)
+            self.state_data['depth_history'].append(actual_depth)
             
             # --- Symmetry Logic ---
             if self.current_exercise == "Squats":
@@ -223,10 +224,16 @@ class ExerciseEngine:
                 symm = max(0, 100 - (diff * 1.5))
                 self.state_data['symmetry_score'] = (0.7 * self.state_data.get('symmetry_score', 100)) + (0.3 * symm)
             
-            # --- TUT Accumulation ---
+            # --- THE FIX: Precise TUT Accumulation ---
+            # Instead of total elapsed time, we only add the actual duration of the movement phase
             rep_duration = time.time() - self.state_data.get('rep_start_time', time.time())
+            # Cap at 10s per rep to prevent runaway values if AI loses tracking
+            rep_duration = min(rep_duration, 10.0) 
             self.state_data['total_tut'] = self.state_data.get('total_tut', 0.0) + rep_duration
-            self.state_data['rep_start_time'] = time.time()
+            
+            # Reset for next rep
+            self.state_data['rep_start_time'] = None 
+            self.state_data[f"{self.current_exercise}_last_logged"] = current_count
 
             # --- Categorize Rep Storage ---
             if 'session_history' not in self.state_data:
@@ -242,7 +249,8 @@ class ExerciseEngine:
             
             self.quality = FormQuality()
         
-        # Start timer on first movement if not already started
+        # --- THE FIX: Smart Start Trigger ---
+        # Start the clock only when the user actually begins moving (leaves the 165+ degree resting zone)
         if self.state_data.get('rep_start_time') is None and angle < 160:
             self.state_data['rep_start_time'] = time.time()
 

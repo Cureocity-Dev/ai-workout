@@ -125,28 +125,28 @@ def render_modern_hud(img, reps, feedback, feedback_expiry, errors, score):
     
     return img
 
-st.set_page_config(page_title="Cureocity AI Trainer Pro", layout="wide", page_icon="🏋️")
+st.set_page_config(page_title="Cureocity AI Trainer Pro", layout="wide", page_icon="ðŸ‹ï¸")
 
 # --- CUSTOM CSS INJECTION ---
 st.markdown("""
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;800&family=Manrope:wght@600;800&display=swap');
 
-/* ── Hide sidebar entirely ── */
+/* â”€â”€ Hide sidebar entirely â”€â”€ */
 [data-testid="stSidebar"],
 [data-testid="collapsedControl"],
 section[data-testid="stSidebarNav"] {
     display: none !important;
 }
 
-/* ── Expand main content to full width ── */
+/* â”€â”€ Expand main content to full width â”€â”€ */
 .main .block-container {
     max-width: 1200px !important;
     padding-left: 2rem !important;
     padding-right: 2rem !important;
 }
 
-/* ── Reset backgrounds so video shows through ── */
+/* â”€â”€ Reset backgrounds so video shows through â”€â”€ */
 html, body {
     background: transparent !important;
 }
@@ -159,7 +159,7 @@ html, body {
     background: transparent !important;
 }
 
-/* ── Full-screen looping video ── */
+/* â”€â”€ Full-screen looping video â”€â”€ */
 .video-background {
     position: fixed;
     top: 0;
@@ -172,7 +172,7 @@ html, body {
     pointer-events: none;
 }
 
-/* ── Dark gradient overlay on top of video ── */
+/* â”€â”€ Dark gradient overlay on top of video â”€â”€ */
 .video-overlay {
     position: fixed;
     top: 0; left: 0; right: 0; bottom: 0;
@@ -186,7 +186,7 @@ html, body {
     pointer-events: none;
 }
 
-/* ── Micro-mesh dot texture ── */
+/* â”€â”€ Micro-mesh dot texture â”€â”€ */
 .video-overlay::after {
     content: "";
     position: absolute;
@@ -196,7 +196,7 @@ html, body {
     opacity: 0.05;
 }
 
-/* ── Typography ── */
+/* â”€â”€ Typography â”€â”€ */
 html, body {
     background-color: #000 !important;
     font-family: 'Inter', sans-serif;
@@ -211,7 +211,7 @@ h1, h2, h3, h4, h5, h6 {
     color: #FFFFFF;
 }
 
-/* ── Sidebar Glassmorphism ── */
+/* â”€â”€ Sidebar Glassmorphism â”€â”€ */
 [data-testid="stSidebar"] {
     background-color: rgba(10, 5, 5, 0.55) !important;
     backdrop-filter: blur(20px);
@@ -219,7 +219,7 @@ h1, h2, h3, h4, h5, h6 {
     box-shadow: 4px 0 32px rgba(0, 0, 0, 0.6);
 }
 
-/* ── Buttons ── */
+/* â”€â”€ Buttons â”€â”€ */
 [data-testid="stButton"] button {
     background-color: rgba(255, 255, 255, 0.07) !important;
     backdrop-filter: blur(10px);
@@ -245,7 +245,7 @@ h1, h2, h3, h4, h5, h6 {
     box-shadow: 0 0 24px rgba(255,255,255,0.25);
 }
 
-/* ── Glass containers ── */
+/* â”€â”€ Glass containers â”€â”€ */
 [data-testid="metric-container"],
 .glass-container {
     background-color: rgba(255, 255, 255, 0.05) !important;
@@ -257,7 +257,7 @@ h1, h2, h3, h4, h5, h6 {
     box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45);
 }
 
-/* ── Smooth scroll + reveal animations ── */
+/* â”€â”€ Smooth scroll + reveal animations â”€â”€ */
 html { scroll-behavior: smooth; }
 
 @keyframes fadeUp {
@@ -271,7 +271,7 @@ html { scroll-behavior: smooth; }
 .glass-container { animation: fadeUp 0.9s cubic-bezier(0.16,1,0.3,1) 0.28s both; }
 [data-testid="stSidebar"] { animation: fadeUp 0.8s cubic-bezier(0.16,1,0.3,1) both; }
 
-/* ── Cinematic Camera View ── */
+/* â”€â”€ Cinematic Camera View â”€â”€ */
 [data-testid="column"] .stImage img, 
 [data-testid="column"] video {
     border-radius: 28px !important;
@@ -524,8 +524,9 @@ class VideoProcessor:
                         
                         current_reps = self.shared_state.get("reps", 0)
                         if current_reps > self.last_rep_count:
-                            self.shared_state["total_tut"] += (time.time() - self.rep_start_time if self.rep_start_time else 1.5)
-                            if state.get("min_angle", 0) > 0: self.shared_state["depth_history"].append(state.get("min_angle", 0))
+                            self.shared_state['total_tut'] = state.get('total_tut', 0.0)
+                            true_depth = state.get('last_rep_depth', 0)
+                            if true_depth > 0: self.shared_state['depth_history'].append(true_depth)
                             self.last_rep_quality, self.last_rep_count, self.rep_start_time = quality_score, current_reps, None
             else: self.prev_pts, state = None, {}
 
@@ -704,9 +705,9 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 
-# ═══════════════════════════════════════════════
-# STEP 1 — CHOOSE YOUR EXERCISE
-# ═══════════════════════════════════════════════
+# â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+# STEP 1 â€” CHOOSE YOUR EXERCISE
+# â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 if 'exercise_meta' not in st.session_state:
     st.session_state.exercise_meta = {
         "Squats":        {"icon": "&#127947;", "desc": "Legs & Glutes",      "color": "#ff6b6b"},
@@ -756,7 +757,7 @@ for i in range(0, len(display_exs), cols_per_row):
                     st.rerun()
             else:
                 display_name = ex_name.replace("Custom:", "")
-                meta = EXERCISE_META.get(display_name, {"icon": "🔥", "desc": "Custom AI", "color": "#ff6b6b"})
+                meta = EXERCISE_META.get(display_name, {"icon": "ðŸ”¥", "desc": "Custom AI", "color": "#ff6b6b"})
                 is_active = (st.session_state.selected_exercise == ex_name)
                 border_color = meta["color"] if is_active else "rgba(255,255,255,0.1)"
                 bg = "rgba(255,255,255,0.08)" if is_active else "rgba(255,255,255,0.03)"
@@ -769,13 +770,13 @@ for i in range(0, len(display_exs), cols_per_row):
                     f'<div style="font-size:0.72rem;color:rgba(255,255,255,0.45);margin-top:2px;">{meta["desc"]}</div>'
                     f'</div>', unsafe_allow_html=True
                 )
-                if cols[j].button("Selected ✓" if is_active else "Select", key=f"main_{ex_name}", use_container_width=True):
+                if cols[j].button("Selected âœ“" if is_active else "Select", key=f"main_{ex_name}", use_container_width=True):
                     st.session_state.selected_exercise = ex_name
                     st.rerun()
                 
                 # --- DELETE OPTION FOR CUSTOM ---
                 if ex_name.startswith("Custom:"):
-                    if cols[j].button("🗑 Delete", key=f"del_{ex_name}", use_container_width=True, type="secondary"):
+                    if cols[j].button("ðŸ—‘ Delete", key=f"del_{ex_name}", use_container_width=True, type="secondary"):
                         real_name = ex_name.replace("Custom:", "")
                         if real_name in st.session_state.engine.custom_exercises:
                             del st.session_state.engine.custom_exercises[real_name]
@@ -812,9 +813,9 @@ if active_ex and st.session_state.get('prev_ex') != active_ex:
 
 st.markdown('<div id="exercise-details-anchor" style="height:0px; margin-top:-50px;"></div>', unsafe_allow_html=True)
 
-# ═══════════════════════════════════════════════
-# STEP 2 — LEARN THE EXERCISE (only when selected)
-# ═══════════════════════════════════════════════
+# â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+# STEP 2 â€” LEARN THE EXERCISE (only when selected)
+# â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 if active_ex == "Calibrate_New":
     st.markdown("<div style='height:1.5rem'></div>", unsafe_allow_html=True)
     st.markdown(
@@ -853,7 +854,7 @@ if active_ex == "Calibrate_New":
         
         elif stage == "REC_GOOD":
             st.error(f"🔴 RECORDING PERFECT REP {st.session_state.engine.calib_rep_count + 1}...")
-            if st.button("⏹ Stop & Save Rep", use_container_width=True):
+            if st.button("â¹ Stop & Save Rep", use_container_width=True):
                 st.session_state.engine.calib_rep_count += 1
                 if st.session_state.engine.calib_rep_count >= 3:
                     st.session_state.engine.calib_stage = "WAIT_BAD"
@@ -870,7 +871,7 @@ if active_ex == "Calibrate_New":
                 
         elif stage == "REC_BAD":
             st.error(f"🟡 RECORDING ERROR PATTERN {st.session_state.engine.calib_rep_count + 1}...")
-            if st.button("⏹ Stop & Save Error", use_container_width=True):
+            if st.button("â¹ Stop & Save Error", use_container_width=True):
                 st.session_state.engine.calib_rep_count += 1
                 if st.session_state.engine.calib_rep_count >= 3:
                     st.session_state.engine.calib_stage = "PROCESS"
@@ -879,8 +880,8 @@ if active_ex == "Calibrate_New":
                 st.rerun()
         
         elif stage == "PROCESS":
-            st.success("✅ Data Collected! Analyzing mechanics...")
-            if st.button("🧠 Finalize AI Training", use_container_width=True, type="primary"):
+            st.success("âœ… Data Collected! Analyzing mechanics...")
+            if st.button("ðŸ§  Finalize AI Training", use_container_width=True, type="primary"):
                 # Call processing logic
                 from exercise_modules import auto_detect_exercise_mechanics
                 config = auto_detect_exercise_mechanics(st.session_state.engine.calib_frames_good, st.session_state.engine.calib_frames_bad)
@@ -904,7 +905,7 @@ if active_ex == "Calibrate_New":
                         st.session_state.demo_videos[final_key] = final_video_path
                 
                 # Add to EXERCISE_META list if not present
-                st.session_state.exercise_meta[new_name] = {"icon": "🔥", "desc": "User Created", "color": "#f87171"}
+                st.session_state.exercise_meta[new_name] = {"icon": "ðŸ”¥", "desc": "User Created", "color": "#f87171"}
                 st.session_state.selected_exercise = final_key
                 st.session_state.engine.calib_stage = "IDLE"
                 st.rerun()
@@ -1075,11 +1076,11 @@ elif active_ex and active_ex != "Calibrate_New":
                 unsafe_allow_html=True
             )
 
-# ═══════════════════════════════════════════════
+# â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 if active_ex:
-    # ═══════════════════════════════════════════════
-    # STEP 3 — CONFIGURE & START
-    # ═══════════════════════════════════════════════
+    # â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+    # STEP 3 â€” CONFIGURE & START
+    # â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
     st.markdown("<div style='height:1.5rem'></div>", unsafe_allow_html=True)
     st.markdown(
         '<div style="display:flex;align-items:center;gap:10px;margin-bottom:1rem;">'
@@ -1114,9 +1115,9 @@ if active_ex:
 
     st.markdown("<div style='height:1rem'></div>", unsafe_allow_html=True)
 
-    # ═══════════════════════════════════════════════
-    # STEP 4 — LIVE CAMERA TRACKING
-    # ═══════════════════════════════════════════════
+    # â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+    # STEP 4 â€” LIVE CAMERA TRACKING
+    # â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
     st.markdown("<div style='height:2rem'></div>", unsafe_allow_html=True)
     st.markdown(
         '<div id="live-camera-anchor" style="height:0px;"></div>'
@@ -1142,7 +1143,7 @@ if active_ex:
             if not st.session_state.cap_running:
                 st.markdown("""
                     <div style="background:rgba(255,255,255,0.03); border:1px dashed rgba(255,255,255,0.1); border-radius:28px; height:400px; display:flex; flex-direction:column; align-items:center; justify-content:center; margin-bottom:1rem;">
-                        <div style="font-size:3rem; margin-bottom:1rem; opacity:0.3;">📷</div>
+                        <div style="font-size:3rem; margin-bottom:1rem; opacity:0.3;">ðŸ“·</div>
                         <div style="color:rgba(255,255,255,0.3); font-size:0.8rem; font-weight:700; letter-spacing:0.1em;">CAMERA STANDBY</div>
                     </div>
                 """, unsafe_allow_html=True)
@@ -1170,10 +1171,10 @@ if active_ex:
                     if cap.isOpened(): break
                 
                 if cap is None or not cap.isOpened():
-                    st.error("❌ Camera Error: Could not access your webcam. Please check if another app is using it.")
+                    st.error("âŒ Camera Error: Could not access your webcam. Please check if another app is using it.")
                 else:
                     status_placeholder = st.empty()
-                    status_placeholder.success("✅ Camera Connected. Initializing AI Engine...")
+                    status_placeholder.success("âœ… Camera Connected. Initializing AI Engine...")
                     
                     # --- AUTO-SCROLL TO CAMERA ---
                     components.html(
@@ -1223,7 +1224,7 @@ if active_ex:
                         try:
                             # Update status (Confirming loop is active)
                             if 'loop_confirmed' not in st.session_state:
-                                status_placeholder.info("⚡ AI Tracking Active. Start moving!")
+                                status_placeholder.info("âš¡ AI Tracking Active. Start moving!")
                                 st.session_state.loop_confirmed = True
                             
                             # Update Real-time HUD
@@ -1310,7 +1311,7 @@ if active_ex:
     </div>
     
     <div style="border-top:1px solid rgba(255,255,255,0.08); padding-top:1.2rem; display:flex; align-items:center; gap:10px;">
-        <div style="font-size:1.2rem;">🏋️</div>
+        <div style="font-size:1.2rem;">ðŸ‹ï¸</div>
         <div>
             <div style="font-size:0.55rem; color:rgba(255,255,255,0.2); text-transform:uppercase;">Active Routine</div>
             <div style="font-size:1rem; font-weight:900; color:#fff;">{active_ex}</div>
@@ -1322,7 +1323,7 @@ if active_ex:
 
                             ret, frame = cap.read()
                             if not ret: 
-                                status_placeholder.warning("⚠️ Frame Capture Failed. Retrying...")
+                                status_placeholder.warning("âš ï¸ Frame Capture Failed. Retrying...")
                                 continue
                             
                             img = cv2.flip(frame, 1)
@@ -1366,7 +1367,7 @@ if active_ex:
                                 try:
                                     state, feedback, angle, quality_score = local_engine.process(lm)
                                     if active_ex == "Calibrate_New" and st.session_state.engine.calib_stage == "DONE":
-                                        status_placeholder.success("✅ Calibration Processed! Check UI to save.")
+                                        status_placeholder.success("âœ… Calibration Processed! Check UI to save.")
                                         break
                                     
                                     target_score_native = quality_score if highest_reps > 0 else 0
@@ -1400,13 +1401,14 @@ if active_ex:
                                 except Exception: pass
                             
                             smoothed_score_native = max(0, min(100, (0.15 * target_score_native) + (0.85 * smoothed_score_native)))
+                            smoothed_score_native = max(0, min(100, (0.15 * target_score_native) + (0.85 * smoothed_score_native)))
                             img = render_modern_hud(img, highest_reps, last_stable_feedback, feedback_expiry_native, current_errors, smoothed_score_native)
                             
                             if st.session_state.shared_state.get("session_active", True):
                                 st_frame.image(img, channels="BGR", use_column_width=True)
                                 
                         except Exception as e:
-                            status_placeholder.error(f"⚠️ Loop Error: {str(e)}")
+                            status_placeholder.error(f"âš ï¸ Loop Error: {str(e)}")
                             break
                 if cap is not None: cap.release()
                 try: native_landmarker.close()
@@ -1418,26 +1420,18 @@ if active_ex:
                     temp_path = f"custom_assets/temp_{int(time.time())}.mp4"
                     h, w = calib_demo_frames[0].shape[:2]
                     
-                    # Try 'avc1' (H.264) first for browser compatibility
-                    fourcc = cv2.VideoWriter_fourcc(*'avc1')
+                    fourcc = cv2.VideoWriter_fourcc(*'mp4v')
                     out = cv2.VideoWriter(temp_path, fourcc, 20.0, (w, h))
-                    
-                    # Fallback if avc1 fails
-                    if not out.isOpened():
-                        fourcc = cv2.VideoWriter_fourcc(*'mp4v')
-                        out = cv2.VideoWriter(temp_path, fourcc, 20.0, (w, h))
-                    
                     for f in calib_demo_frames: out.write(f)
                     out.release()
                     st.session_state["temp_video_path"] = temp_path
 
                 st.session_state.cap_running = False
-                st.rerun() # Refresh UI to show Naming/Save options
+                st.rerun() 
 
     else:
         s1, c_col, i_col, s2 = st.columns([0.1, 3.2, 1.4, 0.1])
         with i_col:
-            # --- Dynamic Stats for WebRTC Mode ---
             highest_reps = st.session_state.shared_state.get('reps', 0)
             target_val = st.session_state.get('target_reps', 10)
             
@@ -1460,12 +1454,12 @@ if active_ex:
     </div>
     <div style="display:grid; grid-template-columns: 1fr 1fr; gap:1.2rem;">
         <div style="background:rgba(255,255,255,0.03); padding:1rem; border-radius:18px; border:1px solid rgba(255,255,255,0.06); text-align:center;">
-            <div style="font-size:1.2rem; margin-bottom:4px;">⏱️</div>
+            <div style="font-size:1.2rem; margin-bottom:4px;">â±ï¸</div>
             <div style="font-size:0.6rem; color:rgba(255,255,255,0.3); text-transform:uppercase; letter-spacing:0.05em;">Duration</div>
             <div style="font-size:1.3rem; font-weight:800; color:#fff; margin-top:0.2rem;">{int(st.session_state.shared_state.get('total_tut', 0))}s</div>
         </div>
         <div style="background:rgba(255,255,255,0.03); padding:1rem; border-radius:18px; border:1px solid rgba(255,255,255,0.06); text-align:center;">
-            <div style="font-size:1.2rem; margin-bottom:4px;">🎯</div>
+            <div style="font-size:1.2rem; margin-bottom:4px;">ðŸŽ¯</div>
             <div style="font-size:0.6rem; color:rgba(255,255,255,0.3); text-transform:uppercase; letter-spacing:0.05em;">Precision</div>
             <div style="font-size:1.3rem; font-weight:800; color:#4ade80; margin-top:0.2rem;">{int(st.session_state.shared_state.get('quality', 100))}%</div>
         </div>
@@ -1488,24 +1482,58 @@ if active_ex:
 # --- PREMIUM POST-WORKOUT DASHBOARD ---
 if not st.session_state.shared_state.get("session_active", True) and st.session_state.shared_state.get("reps", 0) > 0:
     st.balloons()
+    
+    # Auto-Scroll to Summary
+    components.html("""
+        <script>
+            window.parent.document.getElementById('workout-summary-anchor').scrollIntoView({behavior: 'smooth'});
+        </script>
+    """, height=0)
+    
+    st.markdown('<div id="workout-summary-anchor" style="padding-top:2rem;"></div>', unsafe_allow_html=True)
     st.markdown("""
-    <div style="text-align:center;padding:2rem 0 1rem;">
-        <div style="font-size:3rem;">&#127881;</div>
-        <h2 style="font-size:2.2rem;font-weight:900;background:linear-gradient(135deg,#4ade80,#34d399);-webkit-background-clip:text;-webkit-text-fill-color:transparent;margin:0.5rem 0;">Workout Complete!</h2>
-        <p style="color:rgba(255,255,255,0.5);font-size:1rem;">Here is your performance summary</p>
-    </div>
+    <div style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.1); border-radius:35px; padding:3rem; backdrop-filter:blur(30px); box-shadow: 0 40px 100px rgba(0,0,0,0.6); margin-top:2rem;">
+        <div style="text-align:center; margin-bottom:3rem;">
+            <div style="width:80px; height:80px; background:linear-gradient(135deg, #4ade80, #34d399); border-radius:50%; display:flex; align-items:center; justify-content:center; margin:0 auto 1.5rem; box-shadow:0 0 30px rgba(74,222,128,0.4);">
+                <span style="font-size:2.5rem; color:#fff;">🏆</span>
+            </div>
+            <h2 style="font-size:3rem; font-weight:900; background:linear-gradient(135deg, #fff, #4ade80); -webkit-background-clip:text; -webkit-text-fill-color:transparent; margin:0;">Session Mastered</h2>
+            <p style="color:rgba(255,255,255,0.4); font-size:1.1rem; letter-spacing:0.1em; text-transform:uppercase; margin-top:0.5rem;">Intelligence Report • Neural Analysis Complete</p>
+        </div>
     """, unsafe_allow_html=True)
     c1, c2, c3 = st.columns(3)
-    c1.metric("Total Reps", st.session_state.shared_state.get("reps", 0))
-    c2.metric("Time Under Tension", f"{st.session_state.shared_state.get('total_tut', 0):.1f}s")
-    depth_history = st.session_state.shared_state.get("depth_history", [])
-    valid_depths = [d for d in depth_history if 0 < d < 180]
-    avg_depth = sum(valid_depths)/len(valid_depths) if valid_depths else 0
     
-    c3.metric("Symmetry Score", f"{st.session_state.shared_state.get('symmetry_score', 100):.0f}%")
-    st.metric("Avg Depth Angle", f"{avg_depth:.1f}°")
-    st.markdown("<br>", unsafe_allow_html=True)
-    if st.button("Start New Workout", use_container_width=True, type="primary"):
+    with c1:
+        st.markdown(f"""
+        <div style="background:rgba(255,255,255,0.02); border:1px solid rgba(255,255,255,0.05); border-radius:22px; padding:2rem; text-align:center;">
+            <div style="font-size:0.8rem; color:rgba(255,255,255,0.3); text-transform:uppercase; letter-spacing:0.1em; margin-bottom:1rem;">Total Volume</div>
+            <div style="font-size:3.5rem; font-weight:900; color:#fff;">{st.session_state.shared_state.get("reps", 0)}</div>
+            <div style="font-size:0.9rem; color:#4ade80; font-weight:700; margin-top:0.5rem;">REPS COMPLETED</div>
+        </div>
+        """, unsafe_allow_html=True)
+    with c2:
+        tut = st.session_state.shared_state.get('total_tut', 0)
+        st.markdown(f"""
+        <div style="background:rgba(255,255,255,0.02); border:1px solid rgba(255,255,255,0.05); border-radius:22px; padding:2rem; text-align:center;">
+            <div style="font-size:0.8rem; color:rgba(255,255,255,0.3); text-transform:uppercase; letter-spacing:0.1em; margin-bottom:1rem;">Precision TUT</div>
+            <div style="font-size:3.5rem; font-weight:900; color:#60a5fa;">{tut:.1f}s</div>
+            <div style="font-size:0.9rem; color:#60a5fa; font-weight:700; margin-top:0.5rem;">TIME UNDER TENSION</div>
+        </div>
+        """, unsafe_allow_html=True)
+    with c3:
+        depth_history = st.session_state.shared_state.get("depth_history", [])
+        valid_depths = [d for d in depth_history if 0 < d < 180]
+        avg_depth = sum(valid_depths)/len(valid_depths) if valid_depths else 0
+        st.markdown(f"""
+        <div style="background:rgba(255,255,255,0.02); border:1px solid rgba(255,255,255,0.05); border-radius:22px; padding:2rem; text-align:center;">
+            <div style="font-size:0.8rem; color:rgba(255,255,255,0.3); text-transform:uppercase; letter-spacing:0.1em; margin-bottom:1rem;">Peak Depth</div>
+            <div style="font-size:3.5rem; font-weight:900; color:#fbbf24;">{avg_depth:.1f}°</div>
+            <div style="font-size:0.9rem; color:#fbbf24; font-weight:700; margin-top:0.5rem;">AVG MIN ANGLE</div>
+        </div>
+        """, unsafe_allow_html=True)
+    st.markdown('<div style="height:3rem"></div>', unsafe_allow_html=True)
+    
+    if st.button("🚀 INITIATE NEW TRAINING PROTOCOL", use_container_width=True, type="primary"):
         st.session_state.shared_state["reps"] = 0
         st.session_state.shared_state["session_active"] = True
         st.session_state.shared_state["depth_history"] = []
@@ -1513,3 +1541,6 @@ if not st.session_state.shared_state.get("session_active", True) and st.session_
         st.session_state.shared_state["symmetry_score"] = 100
         if 'engine' in st.session_state: st.session_state.engine.reset_counters()
         st.rerun()
+    
+    st.markdown("</div>", unsafe_allow_html=True)
+    st.markdown("<br><br>", unsafe_allow_html=True)
