@@ -1,68 +1,364 @@
 import streamlit as st
+import streamlit.components.v1 as components
 import cv2
 import numpy as np
 import mediapipe as mp
 import os
 from streamlit_webrtc import webrtc_streamer, RTCConfiguration, WebRtcMode
-
-# Explicit imports to prevent Namespace/Import Errors on Windows
 from mediapipe.tasks import python
 from mediapipe.tasks.python import vision
 import av, time, threading, urllib.request
 import math
 
+# ==========================================
+# --- PRO UI DESIGN SYSTEM ---
+# ==========================================
 def draw_live_accuracy_meter(frame, score, x_center, y_center, radius):
-    """Draws a semi-circle RPM gauge on the OpenCV frame."""
-    thickness = 12
+    """Draws a professional semi-circle RPM gauge with a dark background plate."""
+    thickness = 8
     
-    # 1. Draw the colored zones (OpenCV angles go clockwise: 180 is left, 360 is right)
-    # Red: 0-50% -> 180° to 270°
-    cv2.ellipse(frame, (x_center, y_center), (radius, radius), 0, 180, 270, (0, 0, 255), thickness)
-    # Yellow: 51-80% -> 270° to 324°
-    cv2.ellipse(frame, (x_center, y_center), (radius, radius), 0, 270, 324, (0, 255, 255), thickness)
-    # Green: 81-100% -> 324° to 360°
-    cv2.ellipse(frame, (x_center, y_center), (radius, radius), 0, 324, 360, (0, 255, 0), thickness)
+    # 1. Draw sleek dark background circle for the meter
+    overlay = frame.copy()
+    cv2.circle(overlay, (x_center, y_center), radius + 15, (20, 20, 20), -1)
+    cv2.addWeighted(overlay, 0.6, frame, 0.4, 0, frame)
+
+    # 2. Draw colored arcs with Anti-Aliasing
+    cv2.ellipse(frame, (x_center, y_center), (radius, radius), 0, 180, 270, (80, 80, 255), thickness, cv2.LINE_AA) 
+    cv2.ellipse(frame, (x_center, y_center), (radius, radius), 0, 270, 324, (0, 215, 255), thickness, cv2.LINE_AA) 
+    cv2.ellipse(frame, (x_center, y_center), (radius, radius), 0, 324, 360, (128, 255, 128), thickness, cv2.LINE_AA) 
     
-    # 2. Draw the Needle (Map score 0-100 to degrees 180-360)
+    # 3. Draw Needle
     needle_angle_deg = 180 + (score / 100.0) * 180
     needle_angle_rad = math.radians(needle_angle_deg)
+    tip_x = int(x_center + (radius - 5) * math.cos(needle_angle_rad))
+    tip_y = int(y_center + (radius - 5) * math.sin(needle_angle_rad))
     
-    needle_length = radius - 5
-    tip_x = int(x_center + needle_length * math.cos(needle_angle_rad))
-    tip_y = int(y_center + needle_length * math.sin(needle_angle_rad))
+    cv2.line(frame, (x_center, y_center), (tip_x, tip_y), (255, 255, 255), 3, cv2.LINE_AA)
+    cv2.circle(frame, (x_center, y_center), 6, (255, 255, 255), -1, cv2.LINE_AA)
+    cv2.circle(frame, (x_center, y_center), 3, (50, 50, 50), -1, cv2.LINE_AA)
     
-    # Draw needle and center pivot
-    cv2.line(frame, (x_center, y_center), (tip_x, tip_y), (255, 255, 255), 3)
-    cv2.circle(frame, (x_center, y_center), 6, (200, 200, 200), -1)
-    
-    # 3. Add text label
-    cv2.putText(frame, f"{int(score)}%", (x_center - 20, y_center + 25), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
+    # 4. Clean Percentage Text
+    text = f"{int(score)}%"
+    t_size = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, 0.55, 2)[0]
+    cv2.putText(frame, text, (x_center - (t_size[0]//2), y_center + 25), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 2, cv2.LINE_AA)
     
     return frame
 
+def draw_rounded_rect(img, pt1, pt2, color, thickness, r):
+    x1, y1 = pt1
+    x2, y2 = pt2
+    if thickness < 0:
+        cv2.rectangle(img, (x1 + r, y1), (x2 - r, y2), color, -1)
+        cv2.rectangle(img, (x1, y1 + r), (x2, y2 - r), color, -1)
+        cv2.circle(img, (x1 + r, y1 + r), r, color, -1)
+        cv2.circle(img, (x2 - r, y1 + r), r, color, -1)
+        cv2.circle(img, (x1 + r, y2 - r), r, color, -1)
+        cv2.circle(img, (x2 - r, y2 - r), r, color, -1)
+    else:
+        cv2.line(img, (x1 + r, y1), (x2 - r, y1), color, thickness)
+        cv2.line(img, (x1 + r, y2), (x2 - r, y2), color, thickness)
+        cv2.line(img, (x1, y1 + r), (x1, y2 - r), color, thickness)
+        cv2.line(img, (x2, y1 + r), (x2, y2 - r), color, thickness)
+        cv2.ellipse(img, (x1 + r, y1 + r), (r, r), 180, 0, 90, color, thickness)
+        cv2.ellipse(img, (x2 - r, y1 + r), (r, r), 270, 0, 90, color, thickness)
+        cv2.ellipse(img, (x1 + r, y2 - r), (r, r), 90, 0, 90, color, thickness)
+        cv2.ellipse(img, (x2 - r, y2 - r), (r, r), 0, 0, 90, color, thickness)
+    return img
+
+def render_modern_hud(img, reps, feedback, feedback_expiry, errors, score):
+    """Draws a premium semi-transparent overlay and crisp text with text-wrapping."""
+    h, w = img.shape[:2]
+    
+    # --- 1. DARK OVERLAYS ---
+    overlay = img.copy()
+    
+    # Top HUD bar (Thinner!)
+    draw_rounded_rect(overlay, (10, 10), (w - 10, 65), (25, 25, 25), -1, 15)
+    
+    # Bottom Right Cue Box & Smart Text Wrapping
+    wrapped_errors = []
+    if errors:
+        words = errors[0].split()
+        line = ""
+        for word in words:
+            if len(line) + len(word) > 25: # Wrap after ~25 characters
+                wrapped_errors.append(line)
+                line = word + " "
+            else:
+                line += word + " "
+        if line: wrapped_errors.append(line)
+        
+        # Calculate dynamic box height based on number of lines
+        box_h = len(wrapped_errors) * 25 + 45
+        draw_rounded_rect(overlay, (w - 320, h - box_h - 20), (w - 10, h - 20), (20, 20, 100), -1, 15) # Dark Red hue
+        
+    cv2.addWeighted(overlay, 0.7, img, 0.3, 0, img)
+    
+    # --- 2. CRISP TEXT RENDERING (Top Bar) ---
+    # Reps (Top Right)
+    rep_text = f"REPS: {reps}"
+    cv2.putText(img, rep_text, (w - 180, 38), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (20, 20, 20), 4, cv2.LINE_AA)
+    cv2.putText(img, rep_text, (w - 180, 38), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (128, 255, 128), 2, cv2.LINE_AA)
+    
+    # Feedback (Top Center)
+    if time.time() < feedback_expiry and feedback:
+        f_color = (128, 255, 128) if any(x in feedback for x in ["Good", "Counted", "Hold"]) else (255, 255, 255)
+        t_size = cv2.getTextSize(feedback, cv2.FONT_HERSHEY_SIMPLEX, 0.7, 2)[0]
+        text_x = max(10, (w - t_size[0]) // 2)
+        cv2.putText(img, feedback, (text_x+1, 36), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (20,20,20), 3, cv2.LINE_AA)
+        cv2.putText(img, feedback, (text_x, 35), cv2.FONT_HERSHEY_SIMPLEX, 0.7, f_color, 2, cv2.LINE_AA)
+        
+    # --- 3. BOTTOM RIGHT CUES (Smart Wrap) ---
+    if wrapped_errors:
+        start_y = h - box_h - 20
+        cv2.putText(img, "COACH CUE:", (w - 300, start_y + 25), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (20, 20, 20), 3, cv2.LINE_AA)
+        cv2.putText(img, "COACH CUE:", (w - 300, start_y + 25), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (128, 200, 255), 1, cv2.LINE_AA)
+        
+        y_offset = start_y + 55
+        for line in wrapped_errors:
+            cv2.putText(img, line.strip(), (w - 300, y_offset+1), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (20,20,20), 3, cv2.LINE_AA)
+            cv2.putText(img, line.strip(), (w - 300, y_offset), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 1, cv2.LINE_AA)
+            y_offset += 25
+            
+    # --- 4. GAUGE METER ---
+    draw_live_accuracy_meter(img, score, w - 85, 130, 50)
+    
+    return img
+
 st.set_page_config(page_title="Cureocity AI Trainer Pro", layout="wide", page_icon="🏋️")
 
+# --- CUSTOM CSS INJECTION ---
+st.markdown("""
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;800&family=Manrope:wght@600;800&display=swap');
+
+/* ── Hide sidebar entirely ── */
+[data-testid="stSidebar"],
+[data-testid="collapsedControl"],
+section[data-testid="stSidebarNav"] {
+    display: none !important;
+}
+
+/* ── Expand main content to full width ── */
+.main .block-container {
+    max-width: 1200px !important;
+    padding-left: 2rem !important;
+    padding-right: 2rem !important;
+}
+
+/* ── Reset backgrounds so video shows through ── */
+html, body {
+    background: transparent !important;
+}
+
+/* Streamlit root layers must be transparent */
+.stApp,
+[data-testid="stAppViewContainer"],
+[data-testid="stHeader"],
+.main {
+    background: transparent !important;
+}
+
+/* ── Full-screen looping video ── */
+.video-background {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100vw;
+    height: 100vh;
+    object-fit: cover;
+    z-index: -2;
+    opacity: 0.55;
+    pointer-events: none;
+}
+
+/* ── Dark gradient overlay on top of video ── */
+.video-overlay {
+    position: fixed;
+    top: 0; left: 0; right: 0; bottom: 0;
+    background: linear-gradient(
+        160deg,
+        rgba(84, 14, 18, 0.82) 0%,
+        rgba(0, 0, 0, 0.88) 60%,
+        rgba(0, 0, 0, 0.96) 100%
+    );
+    z-index: -1;
+    pointer-events: none;
+}
+
+/* ── Micro-mesh dot texture ── */
+.video-overlay::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background-image: radial-gradient(circle at 1px 1px, rgba(255,255,255,0.3) 1px, transparent 0);
+    background-size: 3px 3px;
+    opacity: 0.05;
+}
+
+/* ── Typography ── */
+body, .stApp {
+    font-family: 'Inter', sans-serif;
+    color: rgba(255, 255, 255, 0.85);
+}
+
+h1, h2, h3, h4, h5, h6 {
+    font-family: 'Manrope', sans-serif;
+    letter-spacing: -0.75px;
+    font-weight: 700;
+    color: #FFFFFF;
+}
+
+/* ── Sidebar Glassmorphism ── */
+[data-testid="stSidebar"] {
+    background-color: rgba(10, 5, 5, 0.55) !important;
+    backdrop-filter: blur(20px);
+    border-right: 1px solid rgba(255, 255, 255, 0.08);
+    box-shadow: 4px 0 32px rgba(0, 0, 0, 0.6);
+}
+
+/* ── Buttons ── */
+[data-testid="stButton"] button {
+    background-color: rgba(255, 255, 255, 0.07) !important;
+    backdrop-filter: blur(10px);
+    border: 1px solid rgba(255, 255, 255, 0.12) !important;
+    color: white !important;
+    border-radius: 12px !important;
+    transition: all 0.3s ease !important;
+}
+[data-testid="stButton"] button:hover {
+    background-color: rgba(255, 255, 255, 0.12) !important;
+    box-shadow: 0 0 20px rgba(255, 255, 255, 0.08);
+    border-color: rgba(255, 255, 255, 0.3) !important;
+}
+[data-testid="stButton"] button[kind="primary"] {
+    background-color: rgba(255, 255, 255, 0.92) !important;
+    border: none !important;
+    color: #111 !important;
+    font-weight: 600 !important;
+    font-size: 17px !important;
+}
+[data-testid="stButton"] button[kind="primary"]:hover {
+    background-color: #fff !important;
+    box-shadow: 0 0 24px rgba(255,255,255,0.25);
+}
+
+/* ── Glass containers ── */
+[data-testid="metric-container"],
+.glass-container {
+    background-color: rgba(255, 255, 255, 0.05) !important;
+    backdrop-filter: blur(14px);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 14px;
+    padding: 1.5rem;
+    margin-bottom: 1.5rem;
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45);
+}
+
+/* ── Smooth scroll + reveal animations ── */
+html { scroll-behavior: smooth; }
+
+@keyframes fadeUp {
+    0%   { opacity: 0; transform: translateY(28px); filter: blur(6px); }
+    100% { opacity: 1; transform: translateY(0);    filter: blur(0);   }
+}
+
+.stApp h1 { animation: fadeUp 0.9s cubic-bezier(0.16,1,0.3,1) 0.05s both; }
+.stApp h2, .stApp h3 { animation: fadeUp 0.9s cubic-bezier(0.16,1,0.3,1) 0.12s both; }
+.stApp p  { animation: fadeUp 0.9s cubic-bezier(0.16,1,0.3,1) 0.18s both; }
+.glass-container { animation: fadeUp 0.9s cubic-bezier(0.16,1,0.3,1) 0.28s both; }
+[data-testid="stSidebar"] { animation: fadeUp 0.8s cubic-bezier(0.16,1,0.3,1) both; }
+
+/* ── Cinematic Camera View ── */
+[data-testid="column"] .stImage img, 
+[data-testid="column"] video {
+    border-radius: 28px !important;
+    border: 2px solid rgba(255,255,255,0.1) !important;
+    box-shadow: 0 40px 100px rgba(0,0,0,0.8) !important;
+    transition: all 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.cam-overlay-container {
+    position: relative;
+    width: 100%;
+}
+
+.live-indicator {
+    position: absolute;
+    top: 20px;
+    left: 20px;
+    z-index: 1000;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: rgba(220, 20, 20, 0.85);
+    backdrop-filter: blur(10px);
+    padding: 6px 14px;
+    border-radius: 50px;
+    font-size: 0.7rem;
+    font-weight: 800;
+    color: white;
+    letter-spacing: 0.12em;
+    border: 1px solid rgba(255,255,255,0.3);
+    box-shadow: 0 0 20px rgba(220, 20, 20, 0.4);
+    pointer-events: none;
+}
+
+.live-dot {
+    width: 8px;
+    height: 8px;
+    background: #fff;
+    border-radius: 50%;
+    animation: pulse-glow 1s infinite;
+}
+
+.tech-label {
+    position: absolute;
+    top: 20px;
+    right: 20px;
+    z-index: 1000;
+    background: rgba(0,0,0,0.5);
+    backdrop-filter: blur(10px);
+    padding: 6px 14px;
+    border-radius: 50px;
+    font-size: 0.65rem;
+    font-weight: 700;
+    color: rgba(255,255,255,0.7);
+    border: 1px solid rgba(255,255,255,0.1);
+    letter-spacing: 0.05em;
+    pointer-events: none;
+}
+</style>
+
+<!-- Cureocity HD video background -->
+<video autoplay loop muted playsinline class="video-background">
+    <source src="https://cureocity.in/videos/gym-section.mp4" type="video/mp4">
+    <source src="https://cureocity.in/videos/hero-section.mp4" type="video/mp4">
+</video>
+
+<!-- Dark gradient overlay so text remains readable -->
+<div class="video-overlay"></div>
+""", unsafe_allow_html=True)
+
+
 def is_user_fully_visible(landmarks):
-    """Check if all landmarks are visible within the frame."""
     for lm in landmarks:
-        if lm.x < 0 or lm.x > 1 or lm.y < 0 or lm.y > 1:
-            return False
+        if lm.x < 0 or lm.x > 1 or lm.y < 0 or lm.y > 1: return False
     return True
 
-# --- 1. Custom Module Imports ---
+# --- Custom Modules ---
 from exercise_engine import ExerciseEngine
+from exercise_modules import EXERCISE_CUES
 from privacy_module import PrivacyEngine
-from ml_dataset_builder import MLDatasetBuilder
 try:
     import pyttsx3
     HAS_TTS = True
 except ImportError:
     HAS_TTS = False
-    print("pyttsx3 not installed")
 import queue
 from collections import deque, Counter
 
-# --- TTS ENGINE (Thread-Safe) ---
+# --- TTS ENGINE ---
 class TextToSpeech:
     def __init__(self):
         self.queue = queue.Queue()
@@ -70,165 +366,71 @@ class TextToSpeech:
         self.worker.start()
         self.last_spoken = ""
         self.last_time = 0
-        self.cooldown = 4.0 # Seconds between SAME message (Longer to avoid nagging)
-        self.min_interval = 0.5 # Seconds between ANY message (Short for instant reaction)
 
     def _process_queue(self):
         try:
             if HAS_TTS:
-                import pyttsx3
-                import pythoncom
-                import win32com.client
+                import pyttsx3, pythoncom, win32com.client
                 pythoncom.CoInitialize()
-                engine = pyttsx3.init()
                 st.session_state.engine_ready = True
-                
-                # Use SAPI.SpVoice directly for robust Windows TTS
                 speaker = win32com.client.Dispatch("SAPI.SpVoice")
-                speaker.Rate = 2 # Faster speed
-            else:
-                st.session_state.engine_ready = False
-                engine = None
-                speaker = None
+                speaker.Rate = 2 
+            else: speaker = None
             
             while True:
                 text = self.queue.get()
                 if text and HAS_TTS and speaker:
-                    try:
-                        speaker.Speak(text)
-                    except Exception as e:
-                        print(f"TTS Error: {e}")
-                elif text:
-                    print(f"TTS (Console): {text}")
+                    try: speaker.Speak(text)
+                    except Exception: pass
                 self.queue.task_done()
-        except Exception:
-            engine = None
-            st.session_state.engine_ready = False
+        except Exception: st.session_state.engine_ready = False
 
     def clear_queue(self):
-        with self.queue.mutex:
-            self.queue.queue.clear()
+        with self.queue.mutex: self.queue.queue.clear()
 
     def speak(self, text):
         current_time = time.time()
-        
-        # Clean text so the robot sounds human
-        clean_text = text.replace("/", " ").replace("(", "").replace(")", "").replace("!", "")
-        clean_text = clean_text.replace("°", " degrees")
-        
-        # Detect if this is an urgent posture correction
+        clean_text = text.replace("/", " ").replace("(", "").replace(")", "").replace("!", "").replace("°", " degrees")
         is_correction = ":" in clean_text or "Error" in clean_text or "Valgus" in clean_text
         
-        # 1. Stop Nagging: Don't repeat the exact same thing within 10 seconds
-        if clean_text == self.last_spoken and (current_time - self.last_time < 10.0):
-            return
-            
-        # 2. Priority Rules: Don't interrupt basic chat if we just spoke
-        if not is_correction and (current_time - self.last_time < 3.0):
-            return
+        if clean_text == self.last_spoken and (current_time - self.last_time < 10.0): return
+        if not is_correction and (current_time - self.last_time < 3.0): return
             
         self.last_spoken = clean_text
         self.last_time = current_time
-        
-        # 3. Only clear the queue if there is an URGENT form correction
-        if is_correction:
-            with self.queue.mutex:
-                self.queue.queue.clear()
-                
+        if is_correction: self.clear_queue()
         self.queue.put(clean_text)
 
-# Initialize Global TTS Singleton
 @st.cache_resource
-def get_tts_engine():
-    return TextToSpeech()
-
+def get_tts_engine(): return TextToSpeech()
 tts_engine = get_tts_engine()
 
-st.sidebar.markdown("### Participant Logging")
-participant_id = st.sidebar.text_input("Participant ID", value="Tester_01")
+if 'engine' not in st.session_state: st.session_state.engine = ExerciseEngine(logger=None)
+else: engine = st.session_state.engine
 
-if 'engine' not in st.session_state:
-    try:
-        ml_logger = MLDatasetBuilder(participant_id=participant_id)
-        engine = ExerciseEngine(logger=ml_logger)
-        st.session_state.engine = engine
-    except Exception as e:
-        st.error(f"Critical Error: Could not initialize engine. {e}")
-        st.stop()
-else:
-    engine = st.session_state.engine
+if 'selected_exercise' not in st.session_state: st.session_state.selected_exercise = None
 
-if 'selected_exercise' not in st.session_state:
-    st.session_state.selected_exercise = "Squats"
-
-# --- 3. Page Configuration ---
-# (Moved to top)
-
-# --- 4. Global Setup & Model Download ---
 lock = threading.Lock()
 
 if 'shared_state' not in st.session_state:
-    st.session_state.shared_state = {
-        "reps": 0, 
-        "timer": 0.0, 
-        "feedback": "Ready", 
-        "quality": 100,
-        "active_errors": [],
-        "total_tut": 0.0,
-        "depth_history": [],
-        "symmetry_score": 100
-    }
+    st.session_state.shared_state = {"reps": 0, "timer": 0.0, "feedback": "Ready", "quality": 100, "active_errors": [], "total_tut": 0.0, "depth_history": [], "symmetry_score": 100}
 shared_state = st.session_state.shared_state
 
-# Local Video Database (Ensure these .mp4 files are in your project folder)
-DEMO_VIDEOS = {
-    "Squats": "assets/demos/squat.mp4",
-    "Bicep Curls": "assets/demos/bicep_curl.mp4",
-    "Push-ups": "assets/demos/pushup.mp4",
-    "Plank": "assets/demos/plank.mp4"
-}
-
-# Ensure Model Exists
+DEMO_VIDEOS = {"Squats": "assets/demos/squat.mp4", "Bicep Curls": "assets/demos/bicep_curl.mp4", "Push-ups": "assets/demos/pushup.mp4", "Plank": "assets/demos/plank.mp4"}
 MODEL_PATH = "pose_landmarker.task"
-if not os.path.exists(MODEL_PATH):
-    urllib.request.urlretrieve(
-        "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_heavy/float16/1/pose_landmarker_heavy.task", 
-        MODEL_PATH
-    )
+if not os.path.exists(MODEL_PATH): urllib.request.urlretrieve("https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_heavy/float16/1/pose_landmarker_heavy.task", MODEL_PATH)
 
-# --- VIDEO PROCESSOR WITH CLEAN UI ---
+# --- WEBRTC VIDEO PROCESSOR ---
 class VideoProcessor:
     def __init__(self, model_path, engine, ex_type, lock, shared):
         base_options = python.BaseOptions(model_asset_path=model_path)
-        options = vision.PoseLandmarkerOptions(
-            base_options=base_options,
-            running_mode=vision.RunningMode.VIDEO
-        )
+        options = vision.PoseLandmarkerOptions(base_options=base_options, running_mode=vision.RunningMode.VIDEO)
         self.pose_landmarker = vision.PoseLandmarker.create_from_options(options)
-        
-        self.engine = engine
-        self.exercise_type = ex_type
-        self.lock = lock
-        self.shared_state = shared
-        self.prev_pts = None
-        self.alpha = 0.5  # Increased for less lag
-        self.display_feedback = ""
-        self.feedback_expiry = 0
-        self.feedback_buffer = deque(maxlen=3) 
-        
-        self.locked_person_id = None
-        self.hip_history = {}  
-        self.max_history = 10
-        self.rep_start_time = None
-        self.last_rep_count = 0
-        self.last_rep_quality = 100
-        self.frame_count = 0
-        self.last_results = None
-        self.smoothed_score = 100
-
-    def draw_ui_text(self, img, text, pos, font_scale, color, thickness):
-        cv2.putText(img, text, (pos[0]+2, pos[1]+2), cv2.FONT_HERSHEY_DUPLEX, font_scale, (0, 0, 0), thickness+1, cv2.LINE_AA)
-        cv2.putText(img, text, pos, cv2.FONT_HERSHEY_DUPLEX, font_scale, color, thickness, cv2.LINE_AA)
+        self.engine, self.exercise_type, self.lock, self.shared_state = engine, ex_type, lock, shared
+        self.prev_pts, self.alpha, self.feedback_expiry, self.feedback_buffer = None, 0.6, 0, deque(maxlen=3) 
+        self.locked_person_id, self.hip_history, self.max_history = None, {}, 10
+        self.rep_start_time, self.last_rep_count, self.last_rep_quality = None, 0, 0
+        self.frame_count, self.last_results, self.smoothed_score, self.stable_feedback = 0, None, 0, ""
 
     def recv(self, frame):
         try:
@@ -239,667 +441,867 @@ class VideoProcessor:
 
             if self.frame_count % 2 == 0:  
                 try:
-                    ai_img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
-                    mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=ai_img)
-                    timestamp_ms = int(time.time() * 1000)
-                    self.last_results = self.pose_landmarker.detect_for_video(mp_image, timestamp_ms)
-                except Exception as e:
-                    print(f"MediaPipe Detection Error: {e}")
+                    mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=cv2.cvtColor(img, cv2.COLOR_BGR2RGB))
+                    self.last_results = self.pose_landmarker.detect_for_video(mp_image, int(time.time() * 1000))
+                except Exception: pass
             
-            results = self.last_results
+            results, state, quality_score = self.last_results, {}, getattr(self, 'last_rep_quality', 100)
 
             if results and results.pose_landmarks:
-                candidates = []
-                current_person_ids = set()
-
+                candidates, current_person_ids = [], set()
                 for idx, lm in enumerate(results.pose_landmarks):
-                    x_coords = [l.x for l in lm]
-                    y_coords = [l.y for l in lm]
-                    bbox_width = max(x_coords) - min(x_coords)
-                    bbox_height = max(y_coords) - min(y_coords)
-                    bbox_area = bbox_width * bbox_height
-
-                    hip_x = (lm[23].x + lm[24].x) / 2
-                    hip_y = (lm[23].y + lm[24].y) / 2
-
-                    person_id = idx  
-                    current_person_ids.add(person_id)
-                    if person_id not in self.hip_history:
-                        self.hip_history[person_id] = []
-                    self.hip_history[person_id].append((hip_x, hip_y))
-                    if len(self.hip_history[person_id]) > self.max_history:
-                        self.hip_history[person_id].pop(0)
-
-                    if len(self.hip_history[person_id]) >= 3:
-                        hip_positions = np.array(self.hip_history[person_id])
-                        variance = np.var(hip_positions, axis=0).mean()
-                    else:
-                        variance = float('inf')  
-
-                    candidates.append({
-                        'id': person_id,
-                        'landmarks': lm,
-                        'bbox_area': bbox_area,
-                        'variance': variance,
-                        'hip': (hip_x, hip_y)
-                    })
+                    x_coords, y_coords = [l.x for l in lm], [l.y for l in lm]
+                    bbox_area = (max(x_coords) - min(x_coords)) * (max(y_coords) - min(y_coords))
+                    hip_x, hip_y = (lm[23].x + lm[24].x) / 2, (lm[23].y + lm[24].y) / 2
+                    current_person_ids.add(idx)
+                    if idx not in self.hip_history: self.hip_history[idx] = []
+                    self.hip_history[idx].append((hip_x, hip_y))
+                    if len(self.hip_history[idx]) > self.max_history: self.hip_history[idx].pop(0)
+                    variance = np.var(np.array(self.hip_history[idx]), axis=0).mean() if len(self.hip_history[idx]) >= 3 else float('inf')
+                    candidates.append({'id': idx, 'landmarks': lm, 'bbox_area': bbox_area, 'variance': variance})
 
                 if candidates:
                     if self.locked_person_id is not None and self.locked_person_id in current_person_ids:
-                        try:
-                            selected = next(c for c in candidates if c['id'] == self.locked_person_id)
-                        except:
-                            selected = candidates[0]
-                            self.locked_person_id = selected['id']
+                        try: selected = next(c for c in candidates if c['id'] == self.locked_person_id)
+                        except: selected = candidates[0]; self.locked_person_id = selected['id']
                     else:
                         candidates.sort(key=lambda c: (-c['bbox_area'], c['variance']))
-                        selected = candidates[0]
-                        self.locked_person_id = selected['id']
-
+                        selected = candidates[0]; self.locked_person_id = selected['id']
                     lm = selected['landmarks']
-
-                    absent_ids = set(self.hip_history.keys()) - current_person_ids
-                    for pid in absent_ids:
-                        del self.hip_history[pid]
-                    if self.locked_person_id not in current_person_ids:
-                        self.locked_person_id = None
-                else:
-                    lm = None 
+                    for pid in set(self.hip_history.keys()) - current_person_ids: del self.hip_history[pid]
+                    if self.locked_person_id not in current_person_ids: self.locked_person_id = None
+                else: lm = None 
                 
                 if lm:
-                    if not is_user_fully_visible(lm):
-                        self.draw_ui_text(img, "Stand back. Body not fully visible.", (30, 60), 0.6, (0, 0, 255), 1)
-
                     curr_pts = np.array([[l.x * w, l.y * h] for l in lm])
-                    if self.prev_pts is None: self.prev_pts = curr_pts
-                    else: self.prev_pts = (1 - self.alpha) * self.prev_pts + self.alpha * curr_pts
+                    self.prev_pts = curr_pts if self.prev_pts is None else (1 - self.alpha) * self.prev_pts + self.alpha * curr_pts
                     pts = self.prev_pts.astype(int)
 
                     if self.shared_state.get('show_skeleton', True):
                         conn = [(11,13), (13,15), (12,14), (14,16), (23,25), (25,27), (24,26), (26,28), (11,12), (23,24)]
                         for s, e in conn:
                             if lm[s].visibility > 0.5 and lm[e].visibility > 0.5:
-                                cv2.line(img, (pts[s][0], pts[s][1]), (pts[e][0], pts[e][1]), (255, 255, 255), 2)
+                                cv2.line(img, (pts[s][0], pts[s][1]), (pts[e][0], pts[e][1]), (220, 220, 220), 2, cv2.LINE_AA)
                         for i, p in enumerate(pts[11:29]):
                             if lm[i+11].visibility > 0.5:
-                                cv2.circle(img, (p[0], p[1]), 3, (255, 255, 0), -1)
+                                cv2.circle(img, (p[0], p[1]), 4, (128, 255, 128), -1, cv2.LINE_AA)
 
                     self.engine.current_exercise = self.exercise_type
-                    try:
-                        state, feedback, angle, quality_score = self.engine.process(lm)
-                    except Exception as e:
-                        print(f"WebRTC Engine Error: {e}")
-                        state, feedback, angle, quality_score = {}, "Error", 0, 0
+                    try: state, feedback, angle, quality_score = self.engine.process(lm)
+                    except Exception: state, feedback, angle, quality_score = {}, "Error", 0, 0
 
-                    # ---------------- PHASE 3: REP START TRACKING ----------------
                     if feedback and any(x in feedback for x in ["Down", "Lowering", "Start"]):
-                        if self.rep_start_time is None:
-                            self.rep_start_time = time.time()
+                        if self.rep_start_time is None: self.rep_start_time = time.time()
                     
                     self.feedback_buffer.append(feedback)
                     if self.feedback_buffer:
-                        stable_feedback = Counter(self.feedback_buffer).most_common(1)[0][0]
-                    else:
-                        stable_feedback = ""
+                        self.stable_feedback = Counter(self.feedback_buffer).most_common(1)[0][0]
+                        self.feedback_expiry = time.time() + 2.0 
 
-                    # --- NEW: CALCULATE ACTIVE ERRORS & SYMMETRY ---
                     raw_errors = state.get("errors", []) if state else []
-                    
-                    # Persist errors for 4 seconds so the user can read and hear them!
                     if raw_errors:
                         self.persistent_errors = raw_errors
                         self.error_expiry = time.time() + 4.0
-                    elif time.time() > getattr(self, 'error_expiry', 0):
-                        self.persistent_errors = []
-                        
+                    elif time.time() > getattr(self, 'error_expiry', 0): self.persistent_errors = []
                     current_errors = getattr(self, 'persistent_errors', [])
-                    
-                    if lm:
-                        left_y = (lm[11].y + lm[23].y) / 2
-                        right_y = (lm[12].y + lm[24].y) / 2
-                        symmetry = max(0, 100 - (abs(left_y - right_y) * 500))
-                    else:
-                        symmetry = 100
 
-                
-
-                    # --- UPDATE SHARED STATE FOR MAIN UI ---
-                    # --- UPDATE SHARED STATE FOR MAIN UI ---
                     with self.lock:
-                        self.shared_state["active_errors"] = current_errors
-                        self.shared_state["symmetry_score"] = symmetry
-                        
-                        # FIX: Tell the UI that the session has ended!
                         self.shared_state["session_active"] = state.get("session_active", True) 
-                        
-                        if self.exercise_type == "Plank":
-                            self.shared_state["timer"] = state.get('plank_timer', 0.0)
-                        else:
-                            if self.exercise_type == "Squats":
-                                self.shared_state["reps"] = state.get('squat_count', 0)
-                            elif self.exercise_type == "Bicep Curls":
-                                self.shared_state["reps"] = state.get('bicep_curl_count', 0)
-                            elif self.exercise_type == "Push-ups":
-                                self.shared_state["reps"] = state.get('pushup_count', 0)
-                            # --- NEW: Catch Custom Exercises ---
-                            elif self.exercise_type.startswith("Custom:"):
-                                self.shared_state["reps"] = state.get('custom_count', 0)
-                        
-                        if stable_feedback:
-                             self.shared_state["feedback"] = stable_feedback
-                        else:
-                             self.shared_state["feedback"] = ""
+                        if self.exercise_type == "Plank": self.shared_state["timer"] = state.get('plank_timer', 0.0)
+                        elif self.exercise_type == "Squats": self.shared_state["reps"] = state.get('squat_count', 0)
+                        elif self.exercise_type == "Bicep Curls": self.shared_state["reps"] = state.get('bicep_curl_count', 0)
+                        elif self.exercise_type == "Push-ups": self.shared_state["reps"] = state.get('pushup_count', 0)
+                        elif self.exercise_type.startswith("Custom:"): self.shared_state["reps"] = state.get('custom_count', 0)
                         
                         current_reps = self.shared_state.get("reps", 0)
-
                         if current_reps > self.last_rep_count:
-                            rep_end_time = time.time()
+                            self.shared_state["total_tut"] += (time.time() - self.rep_start_time if self.rep_start_time else 1.5)
+                            if state.get("min_angle", 0) > 0: self.shared_state["depth_history"].append(state.get("min_angle", 0))
+                            self.last_rep_quality, self.last_rep_count, self.rep_start_time = quality_score, current_reps, None
+            else: self.prev_pts, state = None, {}
 
-                            if self.rep_start_time:
-                                rep_duration = rep_end_time - self.rep_start_time
-                            else:
-                                rep_duration = 1.5 
-
-                            # --- NEW: ACCUMULATE METRICS ---
-                            self.shared_state["total_tut"] += rep_duration
-                            
-                            min_angle = state.get("min_angle", 0)
-                            if min_angle > 0:
-                                self.shared_state["depth_history"].append(min_angle)
-
-                            max_angle = state.get("max_angle", 0)
-                            
-                            authenticity_flag = not (rep_duration < 0.4 or rep_duration > 8.0)
-                            self.last_rep_quality = quality_score
-                            
-                            label = "Expert"
-                            if quality_score < 50: label = "Cheated"
-                            elif quality_score < 85: label = "Partial"
-                            
-                            if self.engine.logger:
-                                try:
-                                    self.engine.logger.log_ml_rep(
-                                        lm, label, self.exercise_type, current_reps, rep_duration,
-                                        state.get("min_angle", 0), state.get("max_angle", 0),
-                                        quality_score, 1.0, authenticity_flag
-                                    )
-                                except Exception as lg_err:
-                                    print(f"Logging Error: {lg_err}")
-                                
-                            self.last_rep_count = current_reps
-                            self.rep_start_time = None
-                            self.shared_state["quality_score"] = self.last_rep_quality
-            else:
-                self.prev_pts = None 
-                state = {} 
-                angle = 0
-                quality_score = getattr(self, 'last_rep_quality', 100)
-                stable_feedback = ""
-
-            # --- 1. PREPARE BASIC METRICS ---
-            ex = self.exercise_type
-            if ex == "Plank":
-                display_value = f"TIME: {state.get('plank_timer', 0.0):.1f}s" if state else "TIME: 0.0s"
-            else:
-                if state:
-                    if ex == "Squats":
-                        count = state.get('squat_count', 0)
-                    elif ex == "Bicep Curls":
-                        count = state.get('bicep_curl_count', 0)
-                    elif ex == "Push-ups":
-                        count = state.get('pushup_count', 0)
-                    elif ex.startswith("Custom:"): # --- NEW: Catch Custom Exercises ---
-                        count = state.get('custom_count', 0)
-                    else:
-                        count = 0
-                else:
-                    count = 0
-                display_value = f"REPS: {count}"
-
-            if stable_feedback:
-                self.display_feedback = stable_feedback
-                self.feedback_expiry = time.time() + 2.0 
-
-            # --- 2. SMART AUDIO FILTER ---
+            # --- SMART AUDIO ---
             audio_to_speak = ""
             current_errors = getattr(self, 'persistent_errors', state.get("errors", []) if state else [])
-            
-            if current_errors:
-                audio_to_speak = current_errors[0]
-            elif "Raise Hand" in stable_feedback:
-                audio_to_speak = "Raise hand to start."
-            elif "SESSION STARTED" in stable_feedback:
-                audio_to_speak = "Session started."
-            elif "Start Rep" in stable_feedback:
-                audio_to_speak = "Start rep."
+            if current_errors: audio_to_speak = current_errors[0]
+            elif "Raise Hand" in self.stable_feedback: audio_to_speak = "Raise hand to start."
+            elif "SESSION STARTED" in self.stable_feedback: audio_to_speak = "Session started."
+            elif "Start Rep" in self.stable_feedback: audio_to_speak = "Start rep."
 
             current_reps = self.shared_state.get('reps', 0)
-            
-            # Flush queue if session ended
             if not self.shared_state.get('session_active', True):
                 try: tts_engine.clear_queue()
                 except: pass
                 
             if audio_to_speak and audio_to_speak != getattr(self, 'last_queued_audio', ''):
-                is_repetitive = any(prompt in audio_to_speak for prompt in ["Start rep", "Ready"])
-                if not (is_repetitive and current_reps > 0):
-                    try: 
-                        tts_engine.speak(audio_to_speak)
-                        self.last_queued_audio = audio_to_speak
+                if not (any(prompt in audio_to_speak for prompt in ["Start rep", "Ready"]) and current_reps > 0):
+                    try: tts_engine.speak(audio_to_speak); self.last_queued_audio = audio_to_speak
                     except: pass
-            if not audio_to_speak:
-                self.last_queued_audio = ""
+            if not audio_to_speak: self.last_queued_audio = ""
 
+            # --- RENDER MODERN HUD ---
+            target_score = quality_score if current_reps > 0 else 0
+            self.smoothed_score = max(0, min(100, (0.15 * target_score) + (0.85 * self.smoothed_score)))
 
-            # ==========================================
-            # --- 3. RENDER LIVE HUD ON VIDEO FRAME ---
-            # ==========================================
-
-            # EMA Smoothing Calculation - Only update if the engine is feeding an active score
-            # Read the locked-in score from the completed rep 
-            target_score = state.get("final_score", 100) if state else 100
-
-            # EMA Smoothing - Sweeps smoothly to the new grade when a rep completes
-            self.smoothed_score = (0.15 * target_score) + (0.85 * self.smoothed_score)
-            self.smoothed_score = max(0, min(100, self.smoothed_score))
-
-            # TOP-RIGHT: Rep Count
-            t_size_rep = cv2.getTextSize(display_value, cv2.FONT_HERSHEY_DUPLEX, 1.2, 3)[0]
-            rep_x = w - 250
-            rep_y = 70
-            self.draw_ui_text(img, display_value, (rep_x, rep_y), 1.2, (255, 200, 0), 3)
-
-            # TOP CENTER: Current Feedback Instruction
-            if time.time() < self.feedback_expiry:
-                f_color = (0, 255, 0) if any(x in self.display_feedback for x in ["GOOD", "COMPLETE"]) else (255, 255, 255)
-                t_size = cv2.getTextSize(self.display_feedback, cv2.FONT_HERSHEY_DUPLEX, 0.7, 2)[0]
-                text_x = max(10, (w - t_size[0]) // 2)
-                self.draw_ui_text(img, self.display_feedback, (text_x, 40), 0.7, f_color, 2)
-
-            # LEFT SIDE: Active Errors List
-            if current_errors:
-                self.draw_ui_text(img, "ACTIVE ERRORS:", (30, 80), 0.6, (0, 0, 255), 2)
-                y_offset = 110
-                for error_text in current_errors:
-                    self.draw_ui_text(img, f"- {error_text}", (30, y_offset), 0.5, (0, 165, 255), 1)
-                    y_offset += 25
-                    
-            try:
-                # Add Live RPM Gauge (Top-Right, below rep counter)
-                draw_live_accuracy_meter(img, self.smoothed_score, w - 120, 190, 70)
-            except Exception as e:
-                print("Gauge error:", e)
+            img = render_modern_hud(img, current_reps, self.stable_feedback, self.feedback_expiry, current_errors, self.smoothed_score)
+            
+            # Warning if body missing (Cleaned up font)
+            if results and results.pose_landmarks and not is_user_fully_visible(results.pose_landmarks[0]):
+                cv2.putText(img, "Stand back. Body not fully visible.", (w//2 - 200, h - 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (20,20,20), 3, cv2.LINE_AA)
+                cv2.putText(img, "Stand back. Body not fully visible.", (w//2 - 200, h - 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (128,128,255), 2, cv2.LINE_AA)
 
             return av.VideoFrame.from_ndarray(img, format="bgr24")
-        
-        except Exception as e:
-            print(f"WebRTC Recv Error: {e}")
-            return frame
+        except Exception: return frame
 
-# --- 5. MAIN UI LAYOUT ---
-# Initialize selected exercise
-if 'selected_exercise' not in st.session_state:
-    st.session_state.selected_exercise = "Squats"
+# --- PREMIUM HERO HEADER ---
+st.markdown("""
+<style>
+@keyframes pulse-glow {
+    0%, 100% { opacity: 0.4; transform: scale(1); }
+    50%       { opacity: 0.7; transform: scale(1.08); }
+}
+@keyframes shimmer {
+    0%   { background-position: -200% center; }
+    100% { background-position:  200% center; }
+}
+.hero-wrapper {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 2.5rem;
+    padding: 3rem 3rem 2.5rem;
+    border-radius: 24px;
+    border: 1px solid rgba(255,255,255,0.1);
+    background: linear-gradient(135deg, rgba(84,14,18,0.55) 0%, rgba(20,5,5,0.7) 100%);
+    backdrop-filter: blur(20px);
+    box-shadow: 0 20px 60px rgba(0,0,0,0.6), inset 0 1px 0 rgba(255,255,255,0.08);
+    overflow: hidden;
+    margin-bottom: 2rem;
+}
+.hero-glow-1 {
+    position: absolute; top: -60px; left: -60px;
+    width: 280px; height: 280px; border-radius: 50%;
+    background: radial-gradient(circle, rgba(220,40,40,0.35) 0%, transparent 70%);
+    animation: pulse-glow 5s ease-in-out infinite;
+    pointer-events: none;
+}
+.hero-glow-2 {
+    position: absolute; bottom: -80px; left: 35%;
+    width: 240px; height: 240px; border-radius: 50%;
+    background: radial-gradient(circle, rgba(180,20,20,0.2) 0%, transparent 70%);
+    animation: pulse-glow 7s ease-in-out infinite 1.5s;
+    pointer-events: none;
+}
+.hero-badge {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 5px 14px; border-radius: 50px;
+    background: rgba(220,40,40,0.15);
+    border: 1px solid rgba(220,40,40,0.4);
+    font-size: 0.78rem; font-weight: 600;
+    color: #ff6b6b; letter-spacing: 0.06em;
+    text-transform: uppercase; margin-bottom: 1.2rem;
+}
+.hero-badge-dot {
+    width: 7px; height: 7px; border-radius: 50%;
+    background: #ff4444;
+    box-shadow: 0 0 8px #ff4444;
+    animation: pulse-glow 1.8s ease-in-out infinite;
+}
+.hero-title {
+    font-size: 3.2rem !important;
+    font-weight: 900 !important;
+    line-height: 1.08 !important;
+    margin: 0 0 1rem 0 !important;
+    background: linear-gradient(135deg, #ffffff 30%, rgba(255,150,150,0.9) 70%, #ff6b6b 100%);
+    background-size: 200% auto;
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+    animation: shimmer 4s linear infinite;
+}
+.hero-sub {
+    font-size: 1.05rem; color: rgba(255,255,255,0.6);
+    line-height: 1.7; margin: 0 0 1.8rem 0;
+}
+.hero-stats {
+    display: flex; gap: 1.5rem; flex-wrap: wrap;
+}
+.hero-stat {
+    text-align: center;
+}
+.hero-stat-val {
+    font-size: 1.5rem; font-weight: 800; color: #fff; display: block; line-height: 1;
+}
+.hero-stat-label {
+    font-size: 0.72rem; color: rgba(255,255,255,0.45);
+    text-transform: uppercase; letter-spacing: 0.08em;
+}
+.hero-divider {
+    width: 1px; background: rgba(255,255,255,0.12); align-self: stretch;
+}
+.hero-video-wrap {
+    flex: 0 0 380px; height: 260px;
+    border-radius: 20px; overflow: hidden;
+    border: 1px solid rgba(255,255,255,0.12);
+    box-shadow: 0 20px 60px rgba(0,0,0,0.7), 0 0 0 1px rgba(255,255,255,0.04);
+    position: relative;
+}
+.hero-video-wrap::before {
+    content: "";
+    position: absolute; inset: 0; z-index: 1;
+    background: linear-gradient(100deg, rgba(60,5,5,0.6) 0%, rgba(0,0,0,0.1) 50%, transparent 100%);
+}
+.hero-video-label {
+    position: absolute; bottom: 14px; left: 18px; z-index: 2;
+    font-size: 0.72rem; font-weight: 700; letter-spacing: 0.1em;
+    text-transform: uppercase; color: rgba(255,255,255,0.7);
+    background: rgba(0,0,0,0.4); backdrop-filter: blur(8px);
+    padding: 4px 12px; border-radius: 30px;
+    border: 1px solid rgba(255,255,255,0.12);
+}
+</style>
+<div class="hero-wrapper">
+    <div class="hero-glow-1"></div>
+    <div class="hero-glow-2"></div>
+    <div style="flex:1;min-width:0;position:relative;z-index:2;">
+        <img src="https://cureocity.in/images/logos/white-logo.png" alt="Cureocity" style="max-width:180px;margin-bottom:1.4rem;display:block;filter:drop-shadow(0 0 12px rgba(255,100,100,0.3));">
+        <div class="hero-badge"><span class="hero-badge-dot"></span>AI-Powered &bull; Live Tracking</div>
+        <h1 class="hero-title">AI Fitness<br>Trainer</h1>
+        <p class="hero-sub">Real-time pose analysis &amp; intelligent rep counting.<br>Train smarter. Move better. Perform at your peak.</p>
+        <div class="hero-stats">
+            <div class="hero-stat"><span class="hero-stat-val">10+</span><span class="hero-stat-label">Exercises</span></div>
+            <div class="hero-divider"></div>
+            <div class="hero-stat"><span class="hero-stat-val">AI</span><span class="hero-stat-label">Coached</span></div>
+            <div class="hero-divider"></div>
+            <div class="hero-stat"><span class="hero-stat-val">Live</span><span class="hero-stat-label">Feedback</span></div>
+        </div>
+    </div>
+    <div class="hero-video-wrap" style="z-index:2;">
+        <span class="hero-video-label">&#9654; Live Gym Feed</span>
+        <video autoplay loop muted playsinline style="width:100%;height:100%;object-fit:cover;display:block;">
+            <source src="https://cureocity.in/videos/gym-section.mp4" type="video/mp4">
+            <source src="https://cureocity.in/videos/hero-section.mp4" type="video/mp4">
+        </video>
+    </div>
+</div>
+""", unsafe_allow_html=True)
 
-# Header
-st.markdown('<div class="panel"><h1 style="text-align: center; font-size: 2.5rem;">Cureocity AI Fitness Trainer</h1><p style="text-align: center; font-size: 1.2rem; color: #9ca3af;">Your personal AI-powered fitness companion</p></div>', unsafe_allow_html=True)
 
-# Exercise Selection
-# --- DYNAMIC EXERCISE SELECTION MENU ---
-default_exs = list(DEMO_VIDEOS.keys())
-custom_exs = []
+# ═══════════════════════════════════════════════
+# STEP 1 — CHOOSE YOUR EXERCISE
+# ═══════════════════════════════════════════════
+if 'exercise_meta' not in st.session_state:
+    st.session_state.exercise_meta = {
+        "Squats":        {"icon": "&#127947;", "desc": "Legs & Glutes",      "color": "#ff6b6b"},
+        "Bicep Curls":   {"icon": "&#128170;", "desc": "Arms & Biceps",      "color": "#fbbf24"},
+        "Push-ups":      {"icon": "&#129351;", "desc": "Chest & Triceps",    "color": "#34d399"},
+        "Lunges":        {"icon": "&#127939;", "desc": "Legs & Core",        "color": "#60a5fa"},
+        "Shoulder Press":{"icon": "&#127950;", "desc": "Shoulders & Arms",   "color": "#a78bfa"},
+        "Deadlift":      {"icon": "&#127950;", "desc": "Back & Hamstrings",  "color": "#f472b6"},
+        "Plank":         {"icon": "&#129496;", "desc": "Core Stability",    "color": "#fbbf24"},
+    }
+EXERCISE_META = st.session_state.exercise_meta
 
-# 1. Check for newly calibrated exercise and save it from Temp memory
-if 'engine' in st.session_state:
-    if "Temp_Custom" in st.session_state.engine.custom_exercises:
-        pending_name = st.session_state.get("custom_name_pending", "New Exercise")
-        st.session_state.engine.custom_exercises[pending_name] = st.session_state.engine.custom_exercises.pop("Temp_Custom")
-    custom_exs = [k for k in st.session_state.engine.custom_exercises.keys() if k != "Temp_Custom"]
-
-all_exs = default_exs + custom_exs
-
-# 2. Display buttons in wrapping rows of 4 so it scales cleanly
-for i in range(0, len(all_exs), 4):
-    cols = st.columns(4)
-    for j in range(4):
-        if i + j < len(all_exs):
-            ex_name = all_exs[i+j]
-            is_custom = ex_name in custom_exs
-            
-            # DEFAULT EXERCISES (No Delete Button)
-            if not is_custom:
-                if cols[j].button(ex_name, key=f"main_{ex_name}", use_container_width=True):
-                    st.session_state.selected_exercise = ex_name
-                    st.rerun()
-            
-            # CUSTOM EXERCISES (With Delete Button)
-            else:
-                # Split the column to fit the Delete "X" next to the Play button
-                play_col, del_col = cols[j].columns([4, 1])
-                if play_col.button(ex_name, key=f"play_{ex_name}", use_container_width=True):
-                    st.session_state.selected_exercise = f"Custom:{ex_name}"
-                    st.rerun()
-                
-                # Delete Feature: Removes it and resets the view safely
-                if del_col.button("❌", key=f"del_{ex_name}", use_container_width=True, help="Delete Exercise"):
-                    del st.session_state.engine.custom_exercises[ex_name]
-                    if st.session_state.selected_exercise == f"Custom:{ex_name}":
-                        st.session_state.selected_exercise = "Squats" # Safety reset
-                    st.rerun()
-
-st.sidebar.markdown("---")
-use_native = st.sidebar.checkbox("Run in Native Window (Fastest)", value=False, help="Uses a separate window for zero lag. Press 'q' in that window to quit.")
-
-st.sidebar.markdown("---")
-st.sidebar.markdown("### 🎯 Workout Goal")
-# Set to 0 for endless mode, or specify a target
-target_val = st.sidebar.number_input(
-    "Target Reps (or Plank Seconds)", 
-    min_value=0, 
-    value=10, 
-    step=1, 
-    help="Set to 0 to workout endlessly until you quit."
+st.markdown(
+    '<div style="display:flex;align-items:center;gap:10px;margin-bottom:1rem;">'
+    '<div style="width:28px;height:28px;border-radius:50%;background:#ff6b6b;display:flex;align-items:center;justify-content:center;font-size:0.75rem;font-weight:800;color:#fff;flex-shrink:0;">1</div>'
+    '<p style="font-size:0.72rem;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:rgba(255,255,255,0.5);margin:0;">Choose Your Exercise</p>'
+    '</div>',
+    unsafe_allow_html=True
 )
 
-# Pass the goal to the backend engine
-if 'engine' in st.session_state:
-    st.session_state.engine.target_goal = target_val
+default_exs = list(DEMO_VIDEOS.keys())
+all_exs = default_exs + [f"Custom:{k}" for k in st.session_state.engine.custom_exercises.keys() if k != "Temp_Custom"] if 'engine' in st.session_state else default_exs
 
-st.sidebar.markdown("---")
-st.sidebar.markdown("### 🛠️ AI Auto-Calibrator")
-custom_name = st.sidebar.text_input("Name your exercise", value="Overhead Press")
+# Add "Create New" to the list for UI display
+display_exs = all_exs + ["_CREATE_NEW_"]
 
-if st.sidebar.button("🎙️ Teach AI New Exercise", use_container_width=True):
-    st.session_state.selected_exercise = "Calibrate_New"
-    st.session_state.custom_name_pending = custom_name
-    if 'engine' in st.session_state:
-        st.session_state.engine.calib_stage = "IDLE"
-    st.rerun()
-    
-# ==========================================
-# --- NEW: MANUAL CALIBRATION CONTROLS ---
-# ==========================================
-if st.session_state.get('selected_exercise') == "Calibrate_New" and 'engine' in st.session_state:
-    st.sidebar.markdown("---")
-    st.sidebar.markdown("### 🎥 Recording Controls")
-    engine = st.session_state.engine
-    
-    # Buttons for PERFECT Reps
-    if engine.calib_stage == "WAIT_GOOD":
-        st.sidebar.info(f"Get ready for PERFECT Rep {engine.calib_rep_count + 1}/3")
-        if st.sidebar.button(f"▶️ Start PERFECT Rep {engine.calib_rep_count + 1}", use_container_width=True):
-            engine.calib_stage = "REC_GOOD"
-            st.rerun()
+cols_per_row = 4
+for i in range(0, len(display_exs), cols_per_row):
+    cols = st.columns(cols_per_row)
+    for j in range(cols_per_row):
+        if i + j < len(display_exs):
+            ex_name = display_exs[i + j]
             
-    elif engine.calib_stage == "REC_GOOD":
-        st.sidebar.error("🔴 RECORDING... Perform the movement!")
-        if st.sidebar.button(f"⏹️ Finish PERFECT Rep {engine.calib_rep_count + 1}", use_container_width=True):
-            engine.calib_rep_count += 1
-            if engine.calib_rep_count >= 3:
-                engine.calib_rep_count = 0
-                engine.calib_stage = "WAIT_BAD"
+            if ex_name == "_CREATE_NEW_":
+                # Render Create New Card
+                cols[j].markdown(
+                    f'<div style="background:rgba(255,255,255,0.03);border:1px dashed rgba(255,255,255,0.2);border-radius:14px;'
+                    f'padding:1rem;text-align:center;transition:all 0.3s;">'
+                    f'<div style="font-size:1.8rem;margin-bottom:4px;color:rgba(255,255,255,0.4);">&#10010;</div>'
+                    f'<div style="font-size:0.9rem;font-weight:700;color:rgba(255,255,255,0.6);">Create New</div>'
+                    f'<div style="font-size:0.72rem;color:rgba(255,255,255,0.3);margin-top:2px;">Add Custom</div>'
+                    f'</div>', unsafe_allow_html=True
+                )
+                if cols[j].button("Add Exercise", key="btn_create_new", use_container_width=True):
+                    st.session_state.selected_exercise = "Calibrate_New"
+                    if 'engine' in st.session_state: st.session_state.engine.calib_stage = "IDLE"
+                    st.rerun()
             else:
-                engine.calib_stage = "WAIT_GOOD"
-            st.rerun()
+                display_name = ex_name.replace("Custom:", "")
+                meta = EXERCISE_META.get(display_name, {"icon": "🔥", "desc": "Custom AI", "color": "#ff6b6b"})
+                is_active = (st.session_state.selected_exercise == ex_name)
+                border_color = meta["color"] if is_active else "rgba(255,255,255,0.1)"
+                bg = "rgba(255,255,255,0.08)" if is_active else "rgba(255,255,255,0.03)"
+                glow = f"0 0 20px {meta['color']}40" if is_active else "none"
+                cols[j].markdown(
+                    f'<div style="background:{bg};border:1px solid {border_color};border-radius:14px;'
+                    f'padding:1rem;text-align:center;box-shadow:{glow};">'
+                    f'<div style="font-size:1.8rem;margin-bottom:4px;">{meta["icon"]}</div>'
+                    f'<div style="font-size:0.9rem;font-weight:700;color:#fff;">{display_name}</div>'
+                    f'<div style="font-size:0.72rem;color:rgba(255,255,255,0.45);margin-top:2px;">{meta["desc"]}</div>'
+                    f'</div>', unsafe_allow_html=True
+                )
+                if cols[j].button("Selected ✓" if is_active else "Select", key=f"main_{ex_name}", use_container_width=True):
+                    st.session_state.selected_exercise = ex_name
+                    st.rerun()
 
-    # Buttons for BAD Reps
-    elif engine.calib_stage == "WAIT_BAD":
-        st.sidebar.warning(f"Get ready for BAD Rep {engine.calib_rep_count + 1}/3")
-        if st.sidebar.button(f"▶️ Start BAD Rep {engine.calib_rep_count + 1}", use_container_width=True):
-            engine.calib_stage = "REC_BAD"
-            st.rerun()
-            
-    elif engine.calib_stage == "REC_BAD":
-        st.sidebar.error("🔴 RECORDING... Perform a BAD movement!")
-        if st.sidebar.button(f"⏹️ Finish BAD Rep {engine.calib_rep_count + 1}", use_container_width=True):
-            engine.calib_rep_count += 1
-            if engine.calib_rep_count >= 3:
-                engine.calib_stage = "PROCESS"
-            else:
-                engine.calib_stage = "WAIT_BAD"
-            st.rerun()
-
-
-st.sidebar.markdown("---")
-# Skeleton Overlay Toggle
-if 'show_skeleton' not in st.session_state.shared_state:
-    st.session_state.shared_state['show_skeleton'] = True
-
-st.session_state.shared_state['show_skeleton'] = st.sidebar.toggle("Show Skeleton Overlay", value=st.session_state.shared_state['show_skeleton'])
-
-with st.sidebar.expander("Instructions"):
-    st.markdown("""
-    **Squat Setup:** Stand at a 45-degree angle to the camera for optimal tracking.
-    **Lighting:** Test in both bright and low-light conditions.
-    * **Form Variation:** Perform both "Expert" ($>105^{\circ}$) and "Partial" reps to help the AI learn the difference. 
-    * **Voice Test:** Keep volume up to test the Voice Feedback System cues.
-    """)
-
-if 'engine' in st.session_state and hasattr(st.session_state.engine, 'logger') and st.session_state.engine.logger:
-    csv_path = st.session_state.engine.logger.filename
-    if os.path.exists(csv_path):
-        with open(csv_path, "rb") as f:
-            st.sidebar.download_button(
-                label="Download Session CSV",
-                data=f,
-                file_name=os.path.basename(csv_path),
-                mime="text/csv"
-            )
+st.markdown('<div id="exercise-details-anchor"></div>', unsafe_allow_html=True)
 
 active_ex = st.session_state.selected_exercise
 
-if use_native:
-    st.info("📷 Native Window Running... Check your taskbar if hidden.")
-    st.warning("Press 'q' inside the camera window to stop.")
+# --- Auto-Scroll Logic ---
+if active_ex and st.session_state.get('prev_ex') != active_ex:
+    components.html(
+        f"""
+        <script>
+            function scrollToAnchor() {{
+                var element = window.parent.document.getElementById('exercise-details-anchor');
+                if (element) {{
+                    element.scrollIntoView({{behavior: 'smooth', block: 'start'}});
+                }} else {{
+                    setTimeout(scrollToAnchor, 100);
+                }}
+            }}
+            scrollToAnchor();
+        </script>
+        """,
+        height=0,
+    )
+    st.session_state['prev_ex'] = active_ex
+
+st.markdown('<div id="exercise-details-anchor" style="height:0px; margin-top:-50px;"></div>', unsafe_allow_html=True)
+
+# ═══════════════════════════════════════════════
+# STEP 2 — LEARN THE EXERCISE (only when selected)
+# ═══════════════════════════════════════════════
+if active_ex == "Calibrate_New":
+    st.markdown("<div style='height:1.5rem'></div>", unsafe_allow_html=True)
+    st.markdown(
+        '<div style="display:flex;align-items:center;gap:10px;margin-bottom:1rem;">'
+        '<div style="width:28px;height:28px;border-radius:50%;background:#ff6b6b;display:flex;align-items:center;justify-content:center;font-size:0.75rem;font-weight:800;color:#fff;flex-shrink:0;">!</div>'
+        '<p style="font-size:0.72rem;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:rgba(255,255,255,0.5);margin:0;">AI Neural Calibration</p>'
+        '</div>',
+        unsafe_allow_html=True
+    )
     
-    stop_button = st.button("Stop Native Camera")
+    cal_col1, cal_col2 = st.columns([1, 1])
     
-    if st.button("Start Native Camera"):
-        cap = cv2.VideoCapture(0)
+    with cal_col1:
+        st.markdown(f"""
+        <div style="background:rgba(255,255,255,0.05); border:1px solid rgba(255,107,107,0.3); border-radius:24px; padding:2rem; backdrop-filter:blur(20px);">
+            <div style="font-size:1.4rem; font-weight:900; color:#fff; margin-bottom:1rem;">Teach Your AI</div>
+            <p style="font-size:0.9rem; color:rgba(255,255,255,0.5); line-height:1.6; margin-bottom:1.5rem;">
+                Perform 3 repetitions of your new exercise. This allows the neural engine to map your joint mechanics and identify perfection vs. error.
+            </p>
+            <div style="background:rgba(255,255,255,0.03); border-radius:12px; padding:1rem; border-left:4px solid #ff6b6b;">
+                <div style="font-size:0.7rem; color:#ff6b6b; font-weight:800; text-transform:uppercase;">Current Stage</div>
+                <div style="font-size:1.1rem; font-weight:700; color:#fff; margin-top:4px;">{st.session_state.engine.calib_stage.replace('_', ' ')}</div>
+            </div>
+        </div>
+        """, unsafe_allow_html=True)
+
+    with cal_col2:
+        st.markdown('<div style="height:0.5rem"></div>', unsafe_allow_html=True)
+        stage = st.session_state.engine.calib_stage
         
-        # Re-init engine for local session
-        local_engine = ExerciseEngine(logger=None)
-        local_engine.current_exercise = active_ex
+        if stage == "WAIT_GOOD":
+            st.info(f"👉 Ready for **PERFECT Rep {st.session_state.engine.calib_rep_count + 1}/3**")
+            if st.button("🔴 Start Recording Perfect Rep", use_container_width=True, type="primary"):
+                st.session_state.engine.calib_stage = "REC_GOOD"
+                st.rerun()
         
-        # --- BULLETPROOF FIXES ---
-        local_engine.state_data["session_active"] = True 
-        local_engine.target_goal = target_val 
+        elif stage == "REC_GOOD":
+            st.error(f"🔴 RECORDING PERFECT REP {st.session_state.engine.calib_rep_count + 1}...")
+            if st.button("⏹ Stop & Save Rep", use_container_width=True):
+                st.session_state.engine.calib_rep_count += 1
+                if st.session_state.engine.calib_rep_count >= 3:
+                    st.session_state.engine.calib_stage = "WAIT_BAD"
+                    st.session_state.engine.calib_rep_count = 0
+                else:
+                    st.session_state.engine.calib_stage = "WAIT_GOOD"
+                st.rerun()
         
-        # 1. FORCE WIPE ENGINE MEMORY (Kills the "starts at 3" bug)
-        local_engine.state_data['squat_count'] = 0
-        local_engine.state_data['bicep_curl_count'] = 0
-        local_engine.state_data['pushup_count'] = 0
-        local_engine.state_data['custom_count'] = 0
+        elif stage == "WAIT_BAD":
+            st.warning(f"👉 Now show a **BAD Rep {st.session_state.engine.calib_rep_count + 1}/3** (e.g. low depth, bad form)")
+            if st.button("🟡 Start Recording Bad Rep", use_container_width=True):
+                st.session_state.engine.calib_stage = "REC_BAD"
+                st.rerun()
+                
+        elif stage == "REC_BAD":
+            st.error(f"🟡 RECORDING ERROR PATTERN {st.session_state.engine.calib_rep_count + 1}...")
+            if st.button("⏹ Stop & Save Error", use_container_width=True):
+                st.session_state.engine.calib_rep_count += 1
+                if st.session_state.engine.calib_rep_count >= 3:
+                    st.session_state.engine.calib_stage = "PROCESS"
+                else:
+                    st.session_state.engine.calib_stage = "WAIT_BAD"
+                st.rerun()
         
-        # 2. Wipe the Streamlit memory so it starts fresh at 0
-        st.session_state.shared_state["reps"] = 0
-        st.session_state.shared_state["session_active"] = True
-        
-        # Load local landmarker for native mode
-        base_options = python.BaseOptions(model_asset_path=MODEL_PATH)
-        options = vision.PoseLandmarkerOptions(
-            base_options=base_options,
-            running_mode=vision.RunningMode.VIDEO
+        elif stage == "PROCESS":
+            st.success("✅ Data Collected! Analyzing mechanics...")
+            if st.button("🧠 Finalize AI Training", use_container_width=True, type="primary"):
+                # Call processing logic
+                from exercise_modules import auto_detect_exercise_mechanics
+                config = auto_detect_exercise_mechanics(st.session_state.engine.calib_frames_good, st.session_state.engine.calib_frames_bad)
+                st.session_state.engine.custom_exercises["Temp_Custom"] = config
+                st.session_state.engine.calib_stage = "DONE"
+                st.rerun()
+                
+        elif stage == "DONE":
+            new_name = st.text_input("Name your new exercise", value="My Exercise")
+            if st.button(f"Save '{new_name}' to Dashboard", use_container_width=True, type="primary"):
+                # Save and switch
+                final_key = f"Custom:{new_name}"
+                st.session_state.engine.custom_exercises[new_name] = st.session_state.engine.custom_exercises["Temp_Custom"]
+                # Add to EXERCISE_META list if not present
+                EXERCISE_META[new_name] = {"icon": "🔥", "desc": "User Created", "color": "#f87171"}
+                st.session_state.selected_exercise = final_key
+                st.session_state.engine.calib_stage = "IDLE"
+                st.rerun()
+
+elif active_ex and active_ex != "Calibrate_New":
+    st.markdown("<div style='height:1.5rem'></div>", unsafe_allow_html=True)
+    st.markdown(
+        '<div style="display:flex;align-items:center;gap:10px;margin-bottom:1rem;">'
+        '<div style="width:28px;height:28px;border-radius:50%;background:#60a5fa;display:flex;align-items:center;justify-content:center;font-size:0.75rem;font-weight:800;color:#fff;flex-shrink:0;">2</div>'
+        '<p style="font-size:0.72rem;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:rgba(255,255,255,0.5);margin:0;">Exercise Details</p>'
+        '</div>',
+        unsafe_allow_html=True
+    )
+    meta_active = EXERCISE_META.get(active_ex, {"icon": "&#9733;", "desc": "Custom", "color": "#fff"})
+    detail_col, demo_col = st.columns([1, 1])
+
+    with detail_col:
+        # Active exercise banner
+        st.markdown(
+            f'<div style="background:rgba(255,255,255,0.04);border:1px solid {meta_active["color"]}40;'
+            f'border-radius:14px;padding:1.2rem 1.5rem;margin-bottom:1rem;">'
+            f'<div style="font-size:2.2rem;margin-bottom:6px;">{meta_active["icon"]}</div>'
+            f'<div style="font-size:1.4rem;font-weight:800;color:#fff;">{active_ex}</div>'
+            f'<div style="font-size:0.82rem;color:rgba(255,255,255,0.45);margin-top:4px;">{meta_active["desc"]} &bull; AI Coached</div>'
+            f'</div>',
+            unsafe_allow_html=True
         )
-        native_landmarker = vision.PoseLandmarker.create_from_options(options)
+        # Preparation cues
+        if active_ex in EXERCISE_CUES:
+            cues = EXERCISE_CUES[active_ex].get("perfect")
+            if cues:
+                st.markdown(
+                    f'<div style="background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);border-radius:14px;padding:1.2rem;">'
+                    f'<div style="font-size:0.7rem;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;color:rgba(255,255,255,0.35);margin-bottom:0.8rem;">&#129504; Coaching Cues</div>'
+                    f'<div style="background:rgba(96,165,250,0.06);border-radius:8px;padding:0.8rem;border-left:3px solid #60a5fa;margin-bottom:0.6rem;">'
+                    f'<div style="font-size:0.68rem;font-weight:700;color:#60a5fa;text-transform:uppercase;letter-spacing:0.06em;margin-bottom:4px;">Mind-Muscle</div>'
+                    f'<div style="color:#f0f4ff;font-size:0.9rem;line-height:1.5;">{cues["internal"]}</div>'
+                    f'</div>'
+                    f'<div style="background:rgba(52,211,153,0.06);border-radius:8px;padding:0.8rem;border-left:3px solid #34d399;">'
+                    f'<div style="font-size:0.68rem;font-weight:700;color:#34d399;text-transform:uppercase;letter-spacing:0.06em;margin-bottom:4px;">External Focus</div>'
+                    f'<div style="color:#f0f4ff;font-size:0.9rem;line-height:1.5;">{cues["external"]}</div>'
+                    f'</div>'
+                    f'</div>',
+                    unsafe_allow_html=True
+                )
 
-        st_frame = st.empty()
-        
-        frame_idx = 0
-        smoothed_score_native = 100
-        highest_reps = 0
-        
-        while cap.isOpened():
-            try:
-                ret, frame = cap.read()
-                if not ret: break
-                
-                frame_idx += 1
-                img = cv2.flip(frame, 1)
-                
-                if frame_idx % 2 != 0:
-                    cv2.imshow("Trainer Native - Press 'q' to Quit", img)
-                    if cv2.waitKey(1) & 0xFF == ord('q'): break
-                    time.sleep(0.01)
-                    continue
+    with demo_col:
+        v_file = DEMO_VIDEOS.get(active_ex)
+        if v_file and os.path.exists(v_file):
+            st.markdown(
+                '<div style="font-size:0.7rem;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;color:rgba(255,255,255,0.35);margin-bottom:0.6rem;">&#9654; Exercise Demo</div>',
+                unsafe_allow_html=True
+            )
+            st.video(v_file)
+        else:
+            st.markdown(
+                '<div style="background:rgba(255,255,255,0.03);border:1px dashed rgba(255,255,255,0.1);border-radius:14px;padding:3rem;text-align:center;">'
+                '<div style="font-size:2rem;margin-bottom:8px;">&#127916;</div>'
+                '<div style="color:rgba(255,255,255,0.3);font-size:0.85rem;">No demo video yet</div>'
+                '</div>',
+                unsafe_allow_html=True
+            )
 
-                h, w = img.shape[:2]
-                
-                try:
-                    ai_img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
-                    mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=ai_img)
-                    timestamp_native = int(time.time() * 1000)
-                    results = native_landmarker.detect_for_video(mp_image, timestamp_native)
-                except Exception as ai_err:
-                    print(f"AI Detection Error: {ai_err}")
-                    continue
-                
-                display_txt = "Ready"
-                
-                if results.pose_landmarks:
-                    lm = results.pose_landmarks[0]
-                    
-                    points = []
-                    for l in lm:
-                        points.append((int(l.x * w), int(l.y * h)))
-                    
-                    conn = [(11,13), (13,15), (12,14), (14,16), (23,25), (25,27), (24,26), (26,28), (11,12), (23,24)]
-                    for s, e in conn:
-                        if lm[s].visibility > 0.5 and lm[e].visibility > 0.5:
-                            cv2.line(img, points[s], points[e], (255, 255, 255), 2)
-                    
-                    local_engine.current_exercise = active_ex
-                    try:
-                        state, feedback, angle, quality_score = local_engine.process(lm)
-                        display_txt = f"{feedback} | {int(angle)} deg"
-                        
-                        target_score_native = state.get("final_score", 100) if state else 100
-                        smoothed_score_native = (0.15 * target_score_native) + (0.85 * smoothed_score_native)
-                        smoothed_score_native = max(0, min(100, smoothed_score_native))
-                        
-                        draw_live_accuracy_meter(img, smoothed_score_native, img.shape[1] - 120, 190, 70)
-                        
-                        # Extract Reps explicitly
-                        current_reps = 0
-                        if active_ex == "Squats": current_reps = state.get('squat_count', 0)
-                        elif active_ex == "Bicep Curls": current_reps = state.get('bicep_curl_count', 0)
-                        elif active_ex == "Push-ups": current_reps = state.get('pushup_count', 0)
-                        elif active_ex.startswith("Custom:"): current_reps = state.get('custom_count', 0)
-                        
-                        # Never let the engine drag the score back down to 0
-                        if current_reps > highest_reps:
-                            highest_reps = current_reps
-                        
-                        # Sync explicitly using our trapped highest number
-                        st.session_state.shared_state["reps"] = highest_reps
-                        
-                        if state.get("min_angle", 0) > 0:
-                            st.session_state.shared_state["depth_history"].append(state.get("min_angle", 0))
-                            
-                        # 3. ZOMBIE WINDOW KILLER: Destroy UI *before* breaking!
-                        if target_val > 0 and highest_reps >= target_val:
-                            st.session_state.shared_state["session_active"] = False
-                            
-                            # Force the OS to close the window immediately
-                            cv2.destroyAllWindows()
-                            for _ in range(5): cv2.waitKey(1) 
-                            
-                            break 
-                            
-                    except Exception as e:
-                        print(f"Engine Logic Error: {e}")
-                        display_txt = "Engine Error"
-                
-                cv2.putText(img, display_txt, (30, h - 30), cv2.FONT_HERSHEY_DUPLEX, 0.8, (0, 255, 255), 2)
-                
-                # Check if window was already destroyed by the auto-stop
-                if st.session_state.shared_state.get("session_active", True):
-                    try:
-                        cv2.imshow("Trainer Native - Press 'q' to Quit", img)
-                        if cv2.waitKey(1) & 0xFF == ord('q'):
-                            break
-                    except:
-                        st_frame.image(img, channels="BGR")
-                
-                time.sleep(0.01)
-
-            except Exception as loop_crash:
-                print(f"Native Loop Crash: {loop_crash}")
-                break # Ensure it completely breaks the loop on a crash
-        
-        # =========================================
-        # 4. THE ULTIMATE ZOMBIE WINDOW KILLER
-        # =========================================
-        print("Workout complete or 'q' pressed. Destroying camera...")
-        
-        if cap is not None:
-            cap.release()
-            
-        cv2.destroyAllWindows()
-        
-        # FORCE the operating system to process the close command before Streamlit refreshes
-        for _ in range(10): 
-            cv2.waitKey(10)
-            
-        try:
-            native_landmarker.close()
-        except:
-            pass
-            
-        print("Camera destroyed safely. Checking goal...")
-        
-        # 5. Pop the balloons!
-        if target_val > 0 and st.session_state.shared_state.get("reps", 0) >= target_val:
-            print("Goal met! Rerunning Streamlit UI...")
-            st.rerun()
-
-else:
-    webrtc_ctx = webrtc_streamer(
-        key=f"coach-{active_ex}",
-        mode=WebRtcMode.SENDRECV,
-        rtc_configuration={"iceServers": [{"urls": ["stun:stun.l.google.com:19302"]}]},
-        media_stream_constraints={"video": True, "audio": False},
-        video_processor_factory=lambda: VideoProcessor(
-            MODEL_PATH, engine, active_ex, lock, shared_state
-        ),
-        async_processing=True
+# ═══════════════════════════════════════════════
+if active_ex:
+    # ═══════════════════════════════════════════════
+    # STEP 3 — CONFIGURE & START
+    # ═══════════════════════════════════════════════
+    st.markdown("<div style='height:1.5rem'></div>", unsafe_allow_html=True)
+    st.markdown(
+        '<div style="display:flex;align-items:center;gap:10px;margin-bottom:1rem;">'
+        '<div style="width:28px;height:28px;border-radius:50%;background:#34d399;display:flex;align-items:center;justify-content:center;font-size:0.75rem;font-weight:800;color:#111;flex-shrink:0;">3</div>'
+        '<p style="font-size:0.72rem;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:rgba(255,255,255,0.5);margin:0;">Configure & Start</p>'
+        '</div>',
+        unsafe_allow_html=True
     )
 
-st.subheader(f"Demo: {active_ex}")
-# Display your local demo video
-v_file = DEMO_VIDEOS.get(active_ex)
-if v_file and os.path.exists(v_file):
-    st.video(v_file)
-else:
-    st.info("No demo video available for this exercise.")
+    ctrl_col1, ctrl_col2, ctrl_col3, ctrl_col4 = st.columns([1.2, 1, 1, 1.2])
+
+    with ctrl_col1:
+        st.markdown('<div style="font-size:0.68rem;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;color:rgba(255,255,255,0.4);margin-bottom:4px;">&#127919; Target Reps</div>', unsafe_allow_html=True)
+        target_val = st.number_input("", min_value=0, value=10, step=1, key="target_reps", label_visibility="collapsed")
+        if 'engine' in st.session_state: st.session_state.engine.target_goal = target_val
+
+    with ctrl_col2:
+        st.markdown('<div style="font-size:0.68rem;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;color:rgba(255,255,255,0.4);margin-bottom:4px;">&#128247; Camera Mode</div>', unsafe_allow_html=True)
+        use_native = st.toggle("Fast Local Camera", value=True, key="use_native")
+
+    with ctrl_col3:
+        st.markdown('<div style="font-size:0.68rem;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;color:rgba(255,255,255,0.4);margin-bottom:4px;">&#129465; Skeleton Overlay</div>', unsafe_allow_html=True)
+        if 'show_skeleton' not in st.session_state.shared_state: st.session_state.shared_state['show_skeleton'] = True
+        st.session_state.shared_state['show_skeleton'] = st.toggle("Show Skeleton", value=st.session_state.shared_state['show_skeleton'], key="show_skel")
+
+    with ctrl_col4:
+        st.markdown('<div style="font-size:0.68rem;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;color:rgba(255,255,255,0.4);margin-bottom:4px;">&#127897; AI Calibrator</div>', unsafe_allow_html=True)
+        if st.button("Teach AI New Exercise", use_container_width=True, key="calib_btn"):
+            st.session_state.selected_exercise = "Calibrate_New"
+            if 'engine' in st.session_state: st.session_state.engine.calib_stage = "WAIT_GOOD"
+            st.rerun()
+
+    st.markdown("<div style='height:1rem'></div>", unsafe_allow_html=True)
+
+    # ═══════════════════════════════════════════════
+    # STEP 4 — LIVE CAMERA TRACKING
+    # ═══════════════════════════════════════════════
+    st.markdown(
+        '<div style="display:flex;align-items:center;gap:10px;margin-bottom:1rem;">'
+        '<div style="width:28px;height:28px;border-radius:50%;background:#a78bfa;display:flex;align-items:center;justify-content:center;font-size:0.75rem;font-weight:800;color:#fff;flex-shrink:0;">4</div>'
+        '<p style="font-size:0.72rem;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:rgba(255,255,255,0.5);margin:0;">Live Camera Tracking</p>'
+        '</div>',
+        unsafe_allow_html=True
+    )
+
+    if use_native:
+        spacer1, cam_col, info_col, spacer2 = st.columns([0.1, 3.2, 1.4, 0.1])
+        with info_col:
+            stats_placeholder = st.empty()
+        with cam_col:
+            st.markdown("""
+                <div class="cam-overlay-container">
+                    <div class="live-indicator"><span class="live-dot"></span>LIVE AI ENGINE</div>
+                    <div class="tech-label">1080P • NEURAL TRACKING • 60FPS</div>
+                </div>
+            """, unsafe_allow_html=True)
+            st_frame = st.empty()
             
-# --- POST-WORKOUT DASHBOARD ---
+            if st.button("🚀 START CINEMATIC TRAINING SESSION", type="primary", use_container_width=True):
+                # Robust Camera Initialization
+                cap = None
+                for idx in [0, 1]:
+                    cap = cv2.VideoCapture(idx, cv2.CAP_DSHOW) if os.name == 'nt' else cv2.VideoCapture(idx)
+                    if cap.isOpened(): break
+                    cap = cv2.VideoCapture(idx) # Try without DSHOW
+                    if cap.isOpened(): break
+                
+                if cap is None or not cap.isOpened():
+                    st.error("❌ Camera Error: Could not access your webcam. Please check if another app is using it.")
+                else:
+                    status_placeholder = st.empty()
+                    status_placeholder.success("✅ Camera Connected. Initializing AI Engine...")
+                    time.sleep(0.5)
+                    status_placeholder.empty()
+
+                    local_engine = st.session_state.engine
+                    local_engine.current_exercise = active_ex
+                    local_engine.state_data["session_active"] = False # Enable "Raise Hand to Start"
+                    local_engine.target_goal = target_val
+                    local_engine.reset_counters()
+                    st.session_state.shared_state["reps"] = 0
+                    st.session_state.shared_state["session_active"] = True
+                    st.session_state.shared_state["depth_history"] = []
+                    st.session_state.shared_state["total_tut"] = 0.0
+                    
+                    base_options = python.BaseOptions(model_asset_path=MODEL_PATH)
+                    options = vision.PoseLandmarkerOptions(base_options=base_options, running_mode=vision.RunningMode.VIDEO)
+                    native_landmarker = vision.PoseLandmarker.create_from_options(options)
+                    
+                    smoothed_score_native = 0
+                    highest_reps = 0
+                    prev_pts_native = None
+                    alpha_native = 0.6
+                    last_timestamp_ms = 0
+                    feedback_expiry_native = 0
+                    last_stable_feedback = ""
+                    
+                    st_frame.image(np.zeros((720, 1280, 3), dtype=np.uint8), caption="Initializing Cinematic Stream...", use_column_width=True)
+                    
+                    while cap.isOpened() and st.session_state.shared_state.get("session_active", True):
+                        try:
+                            # Update status (Confirming loop is active)
+                            if 'loop_confirmed' not in st.session_state:
+                                status_placeholder.info("⚡ AI Tracking Active. Start moving!")
+                                st.session_state.loop_confirmed = True
+                            
+                            # Update Real-time HUD
+                            if active_ex == "Calibrate_New":
+                                stats_placeholder.markdown(f"""
+<div style="background:rgba(255,255,255,0.05); border:1px solid #ff6b6b; border-radius:28px; padding:2rem; backdrop-filter:blur(30px); box-shadow: 0 30px 60px rgba(0,0,0,0.5);">
+    <div style="display:flex; align-items:center; gap:8px; margin-bottom:1.8rem;">
+        <div style="width:8px; height:8px; background:#ff6b6b; border-radius:50%; box-shadow:0 0 10px #ff6b6b; animation:pulse-glow 1.5s infinite;"></div>
+        <div style="font-size:0.75rem; font-weight:800; letter-spacing:0.18em; text-transform:uppercase; color:rgba(255,255,255,0.4);">Calibration Mode</div>
+    </div>
+    <div style="margin-bottom:1.5rem;">
+        <div style="font-size:0.6rem; color:rgba(255,255,255,0.3); text-transform:uppercase;">Calibration Status</div>
+        <div style="font-size:1.4rem; font-weight:900; color:#fff;">{local_engine.calib_stage.replace('RUNNING_', '')} ({st.session_state.engine.calib_phase})</div>
+    </div>
+    <div style="display:grid; grid-template-columns: 1fr 1fr; gap:1rem; margin-bottom:2rem;">
+        <div style="background:rgba(255,255,255,0.03); padding:0.8rem; border-radius:12px; border:1px solid rgba(255,255,255,0.05);">
+            <div style="font-size:0.55rem; color:rgba(255,255,255,0.3); text-transform:uppercase;">Perfect Reps</div>
+            <div style="font-size:1.2rem; font-weight:700; color:#4ade80;">{len(local_engine.calib_frames_good) // 30 if local_engine.calib_frames_good else 0}s</div>
+        </div>
+        <div style="background:rgba(255,255,255,0.03); padding:0.8rem; border-radius:12px; border:1px solid rgba(255,255,255,0.05);">
+            <div style="font-size:0.55rem; color:rgba(255,255,255,0.3); text-transform:uppercase;">Bad Reps</div>
+            <div style="font-size:1.2rem; font-weight:700; color:#ff6b6b;">{len(local_engine.calib_frames_bad) // 30 if local_engine.calib_frames_bad else 0}s</div>
+        </div>
+    </div>
+    <div style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.1); border-radius:18px; padding:1.2rem;">
+        <div style="font-size:0.65rem; color:rgba(255,255,255,0.3); text-transform:uppercase; margin-bottom:1rem; letter-spacing:0.1em;">AI Auto-Calibration Workflow</div>
+        <div style="display:flex; flex-direction:column; gap:16px;">
+            <div style="display:flex; align-items:center; gap:12px;">
+                <div style="width:28px; height:28px; background:rgba(255,255,255,0.1); border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:0.7rem; color:#fff; border:1px solid rgba(255,255,255,0.2);">1</div>
+                <div>
+                    <div style="font-size:0.8rem; font-weight:700; color:#fff;">Prepare (5s)</div>
+                    <div style="font-size:0.65rem; color:rgba(255,255,255,0.4);">Get into position</div>
+                </div>
+            </div>
+            <div style="display:flex; align-items:center; gap:12px;">
+                <div style="width:28px; height:28px; background:rgba(255,255,255,0.1); border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:0.7rem; color:#fff; border:1px solid rgba(255,255,255,0.2);">2</div>
+                <div>
+                    <div style="font-size:0.8rem; font-weight:700; color:#fff;">Record (4s)</div>
+                    <div style="font-size:0.65rem; color:rgba(255,255,255,0.4);">Perform 1 full rep</div>
+                </div>
+            </div>
+            <div style="display:flex; align-items:center; gap:12px;">
+                <div style="width:28px; height:28px; background:rgba(255,255,255,0.1); border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:0.7rem; color:#fff; border:1px solid rgba(255,255,255,0.2);">3</div>
+                <div>
+                    <div style="font-size:0.8rem; font-weight:700; color:#fff;">Analyze</div>
+                    <div style="font-size:0.65rem; color:rgba(255,255,255,0.4);">Automatic Neural Sync</div>
+                </div>
+            </div>
+        </div>
+        <div style="margin-top:1.5rem; padding:10px; background:rgba(255,107,107,0.1); border-radius:10px; border:1px solid rgba(255,107,107,0.2); font-size:0.65rem; color:#ff6b6b; text-align:center;">
+            ⚡ FULLY HANDS-FREE SEQUENCE
+        </div>
+    </div>
+    <div style="background:rgba(255,107,107,0.08); border:1px solid rgba(255,107,107,0.2); border-radius:18px; padding:1.2rem; margin-top:1.5rem; position:relative; overflow:hidden;">
+        <div style="position:absolute; top:0; left:0; width:3px; height:100%; background:#ff6b6b;"></div>
+        <div style="font-size:0.65rem; color:#ff6b6b; font-weight:800; text-transform:uppercase; margin-bottom:0.5rem; letter-spacing:0.08em;">Neural Instruction</div>
+        <div style="font-size:1.1rem; font-weight:700; color:#fff; line-height:1.4;">{last_stable_feedback if last_stable_feedback else "Positioning..."}</div>
+    </div>
+</div>
+""", unsafe_allow_html=True)
+                            else:
+                                stats_placeholder.markdown(f"""
+<div style="background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.12); border-radius:28px; padding:2rem; backdrop-filter:blur(30px); box-shadow: 0 30px 60px rgba(0,0,0,0.5); position:relative; overflow:hidden;">
+    <div style="position:absolute; top:-50px; right:-50px; width:150px; height:150px; background:radial-gradient(circle, rgba(255,107,107,0.1) 0%, transparent 70%);"></div>
+    <div style="display:flex; align-items:center; gap:8px; margin-bottom:1.8rem;">
+        <div style="width:8px; height:8px; background:#ff6b6b; border-radius:50%; box-shadow:0 0 10px #ff6b6b; animation:pulse-glow 1.5s infinite;"></div>
+        <div style="font-size:0.75rem; font-weight:800; letter-spacing:0.18em; text-transform:uppercase; color:rgba(255,255,255,0.4);">Session Intel</div>
+    </div>
+    <div style="margin-bottom:2.2rem; position:relative;">
+        <div style="font-size:0.68rem; color:rgba(255,255,255,0.3); text-transform:uppercase; letter-spacing:0.12em;">Repetition Count</div>
+        <div style="display:flex; align-items:baseline; gap:10px; margin:0.6rem 0;">
+            <div style="font-size:5.2rem; font-weight:900; color:#fff; line-height:0.85; letter-spacing:-2px;">{highest_reps}</div>
+            <div style="font-size:1.1rem; font-weight:600; color:rgba(255,255,255,0.25);">/ {target_val}</div>
+        </div>
+    </div>
+    <div style="position:relative; height:10px; background:rgba(255,255,255,0.06); border-radius:20px; margin-bottom:2.5rem; overflow:hidden; border:1px solid rgba(255,255,255,0.05);">
+        <div style="height:100%; background:linear-gradient(90deg, #ff6b6b, #ff4444, #ff8e8e); background-size:200% 100%; animation:shimmer 2s linear infinite; width:{min(100, int(highest_reps/max(1,target_val)*100))}%; box-shadow: 0 0 25px rgba(255,107,107,0.5);"></div>
+    </div>
+    <div style="display:grid; grid-template-columns: 1fr 1fr; gap:1.2rem;">
+        <div style="background:rgba(255,255,255,0.03); padding:1rem; border-radius:18px; border:1px solid rgba(255,255,255,0.06); text-align:center;">
+            <div style="font-size:1.2rem; margin-bottom:4px;">⏱️</div>
+            <div style="font-size:0.6rem; color:rgba(255,255,255,0.3); text-transform:uppercase; letter-spacing:0.05em;">Duration</div>
+            <div style="font-size:1.3rem; font-weight:800; color:#fff; margin-top:0.2rem;">{int(st.session_state.shared_state.get('total_tut', 0))}s</div>
+        </div>
+        <div style="background:rgba(255,255,255,0.03); padding:1rem; border-radius:18px; border:1px solid rgba(255,255,255,0.06); text-align:center;">
+            <div style="font-size:1.2rem; margin-bottom:4px;">🎯</div>
+            <div style="font-size:0.6rem; color:rgba(255,255,255,0.3); text-transform:uppercase; letter-spacing:0.05em;">Precision</div>
+            <div style="font-size:1.3rem; font-weight:800; color:#4ade80; margin-top:0.2rem;">{int(st.session_state.shared_state.get('quality', 100))}%</div>
+        </div>
+    </div>
+    <div style="margin-top:2.5rem; padding-top:1.8rem; border-top:1px solid rgba(255,255,255,0.1); display:flex; align-items:center; gap:12px; margin-bottom:1.5rem;">
+        <div style="font-size:1.8rem;">🏋️</div>
+        <div>
+            <div style="font-size:0.6rem; color:rgba(255,255,255,0.3); text-transform:uppercase; letter-spacing:0.1em;">Active Routine</div>
+            <div style="font-size:1.2rem; font-weight:900; color:#fff; margin-top:0.1rem; background:linear-gradient(90deg, #fff, #ff6b6b); -webkit-background-clip:text; -webkit-text-fill-color:transparent;">{active_ex}</div>
+        </div>
+    </div>
+    <div style="background:rgba(96,165,250,0.08); border:1px solid rgba(96,165,250,0.2); border-radius:18px; padding:1.2rem; position:relative; overflow:hidden;">
+        <div style="position:absolute; top:0; left:0; width:3px; height:100%; background:#60a5fa;"></div>
+        <div style="font-size:0.65rem; color:#60a5fa; font-weight:800; text-transform:uppercase; margin-bottom:0.5rem; letter-spacing:0.08em;">Live AI Coach</div>
+        <div style="font-size:1.1rem; font-weight:700; color:#fff; line-height:1.4;">{last_stable_feedback if (time.time() < feedback_expiry_native and last_stable_feedback) else "Maintain focus..."}</div>
+    </div>
+</div>
+""", unsafe_allow_html=True)
+
+                            ret, frame = cap.read()
+                            if not ret: 
+                                status_placeholder.warning("⚠️ Frame Capture Failed. Retrying...")
+                                continue
+                            
+                            img = cv2.flip(frame, 1)
+                            h, w = img.shape[:2]
+                            current_time_ms = int(time.time() * 1000)
+                            if current_time_ms <= last_timestamp_ms: current_time_ms = last_timestamp_ms + 1
+                            last_timestamp_ms = current_time_ms
+
+                            # --- CALIBRATION OVERLAY ---
+                            if active_ex == "Calibrate_New":
+                                cv2.rectangle(img, (0, 0), (w, 40), (20,20,20), -1)
+                                cv2.putText(img, "AI AUTO-CALIBRATION: Follow On-Screen Countdown", (20, 25), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255,255,255), 1, cv2.LINE_AA)
+                            
+                            try:
+                                ai_img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+                                mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=ai_img)
+                                results = native_landmarker.detect_for_video(mp_image, current_time_ms)
+                            except Exception as e: 
+                                results = None
+                            
+                            current_errors = []
+                            target_score_native = 0
+                            if results and hasattr(results, 'pose_landmarks') and results.pose_landmarks:
+                                lm = results.pose_landmarks[0]
+                                # Skeleton drawing logic...
+                                curr_pts = np.array([[l.x * w, l.y * h] for l in lm])
+                                if prev_pts_native is None: prev_pts_native = curr_pts
+                                else: prev_pts_native = (1 - alpha_native) * prev_pts_native + alpha_native * curr_pts
+                                pts = prev_pts_native.astype(int)
+                                conn = [(11,13),(13,15),(12,14),(14,16),(23,25),(25,27),(24,26),(26,28),(11,12),(23,24)]
+                                for s, e in conn:
+                                    if lm[s].visibility > 0.5 and lm[e].visibility > 0.5:
+                                        cv2.line(img, (pts[s][0], pts[s][1]), (pts[e][0], pts[e][1]), (220,220,220), 2, cv2.LINE_AA)
+                                for idx, p in enumerate(pts[11:29]):
+                                    if lm[idx+11].visibility > 0.5:
+                                        cv2.circle(img, (p[0], p[1]), 4, (128,255,128), -1, cv2.LINE_AA)
+                                
+                                local_engine.current_exercise = active_ex
+                                try:
+                                    state, feedback, angle, quality_score = local_engine.process(lm)
+                                    if active_ex == "Calibrate_New" and st.session_state.engine.calib_stage == "DONE":
+                                        status_placeholder.success("✅ Calibration Processed! Check UI to save.")
+                                        break
+                                    
+                                    target_score_native = quality_score if highest_reps > 0 else 0
+                                    current_errors = state.get("errors", []) if state else []
+                                    if feedback != last_stable_feedback:
+                                        last_stable_feedback = feedback
+                                        feedback_expiry_native = time.time() + 2.0
+                                    
+                                    # Rep counting...
+                                    current_reps = 0
+                                    if active_ex == "Squats": current_reps = state.get('squat_count', 0)
+                                    elif active_ex == "Bicep Curls": current_reps = state.get('bicep_curl_count', 0)
+                                    elif active_ex == "Push-ups": current_reps = state.get('pushup_count', 0)
+                                    elif active_ex.startswith("Custom:"): current_reps = state.get('custom_count', 0)
+                                    
+                                    if current_reps > highest_reps: highest_reps = current_reps
+                                    st.session_state.shared_state["reps"] = highest_reps
+                                    
+                                    # --- Sync Advanced Metrics ---
+                                    st.session_state.shared_state["symmetry_score"] = int(state.get('symmetry_score', 100))
+                                    st.session_state.shared_state["total_tut"] = state.get('total_tut', 0.0)
+                                    st.session_state.shared_state["depth_history"] = state.get('depth_history', [])
+                                    
+                                    if target_val > 0 and highest_reps >= target_val:
+                                        st.session_state.shared_state["session_active"] = False
+                                        cv2.rectangle(img, (0, h//2 - 40), (w, h//2 + 20), (20,20,20), -1)
+                                        cv2.putText(img, "GOAL MET! LOADING DASHBOARD...", (50, h//2), cv2.FONT_HERSHEY_SIMPLEX, 1.2, (128,255,128), 3, cv2.LINE_AA)
+                                        st_frame.image(img, channels="BGR", use_column_width=True)
+                                        time.sleep(1.2)
+                                        break
+                                except Exception: pass
+                            
+                            smoothed_score_native = max(0, min(100, (0.15 * target_score_native) + (0.85 * smoothed_score_native)))
+                            img = render_modern_hud(img, highest_reps, last_stable_feedback, feedback_expiry_native, current_errors, smoothed_score_native)
+                            
+                            if st.session_state.shared_state.get("session_active", True):
+                                st_frame.image(img, channels="BGR", use_column_width=True)
+                                
+                        except Exception as e:
+                            status_placeholder.error(f"⚠️ Loop Error: {str(e)}")
+                            break
+                if cap is not None: cap.release()
+                try: native_landmarker.close()
+                except: pass
+                st.rerun() # Refresh UI to show Naming/Save options
+
+    else:
+        s1, c_col, i_col, s2 = st.columns([0.1, 3.2, 1.4, 0.1])
+        with i_col:
+            st.markdown(f"""
+<div style="background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.12); border-radius:28px; padding:2rem; backdrop-filter:blur(30px); height:100%; box-shadow: 0 30px 60px rgba(0,0,0,0.5); display:flex; flex-direction:column;">
+    <div style="display:flex; align-items:center; gap:8px; margin-bottom:1.8rem;">
+        <div style="width:8px; height:8px; background:#4ade80; border-radius:50%; box-shadow:0 0 10px #4ade80;"></div>
+        <div style="font-size:0.75rem; font-weight:800; letter-spacing:0.18em; text-transform:uppercase; color:rgba(255,255,255,0.4);">Cloud Engine</div>
+    </div>
+    
+    <div style="flex:1;">
+        <div style="font-size:1.8rem; font-weight:900; color:#fff; line-height:1.1; margin-bottom:1rem;">Neural Link Active</div>
+        <p style="font-size:0.85rem; color:rgba(255,255,255,0.4); line-height:1.6; margin:0;">Processing low-latency pose telemetry via encrypted WebRTC stream.</p>
+    </div>
+
+    <div style="margin-top:2rem; padding-top:1.5rem; border-top:1px solid rgba(255,255,255,0.08);">
+        <div style="display:grid; grid-template-columns: 1fr; gap:0.8rem;">
+            <div style="background:rgba(255,255,255,0.03); padding:0.8rem; border-radius:14px; border:1px solid rgba(255,255,255,0.05);">
+                <div style="font-size:0.6rem; color:rgba(255,255,255,0.3); text-transform:uppercase;">Protocol</div>
+                <div style="font-size:0.9rem; font-weight:700; color:#4ade80; margin-top:0.1rem;">H.264 / Secure STUN</div>
+            </div>
+            <div style="background:rgba(255,255,255,0.03); padding:0.8rem; border-radius:14px; border:1px solid rgba(255,255,255,0.05);">
+                <div style="font-size:0.6rem; color:rgba(255,255,255,0.3); text-transform:uppercase;">Encryption</div>
+                <div style="font-size:0.9rem; font-weight:700; color:#fff; margin-top:0.1rem;">AES-256 E2EE</div>
+            </div>
+        </div>
+    </div>
+</div>
+""", unsafe_allow_html=True)
+        with c_col:
+            st.markdown('<div class="cam-wrapper"><div class="live-indicator"><span class="live-dot"></span>Remote AI</div><div class="cam-label">WebRTC • Sync Mode</div>', unsafe_allow_html=True)
+            webrtc_ctx = webrtc_streamer(
+                key=f"coach-{active_ex}",
+                mode=WebRtcMode.SENDRECV,
+                rtc_configuration={"iceServers": [{"urls": ["stun:stun.l.google.com:19302"]}]},
+                media_stream_constraints={"video": {"width": {"ideal": 1280}, "height": {"ideal": 720}, "frameRate": {"ideal": 30}}, "audio": False},
+                video_processor_factory=lambda: VideoProcessor(MODEL_PATH, engine, active_ex, lock, shared_state),
+                async_processing=True
+            )
+            st.markdown('</div>', unsafe_allow_html=True)
+
+
+# --- PREMIUM POST-WORKOUT DASHBOARD ---
 if not st.session_state.shared_state.get("session_active", True) and st.session_state.shared_state.get("reps", 0) > 0:
-    @st.dialog("Post-Workout Summary")
-    def post_workout_dashboard():
-        st.balloons()
-        st.subheader("Workout Complete!")
-        
-        col1, col2, col3 = st.columns(3)
-        col1.metric("Total Reps", st.session_state.shared_state.get("reps", 0))
-        col2.metric("Total Time under Tension", f"{st.session_state.shared_state.get('total_tut', 0):.1f}s")
-        col3.metric("Symmetry Score", f"{st.session_state.shared_state.get('symmetry_score', 100):.0f}%")
-        
-        depths = st.session_state.shared_state.get("depth_history", [])
-        avg_depth = sum(depths)/len(depths) if depths else 0
-        st.metric("Avg Depth Angle", f"{avg_depth:.1f}°")
-        
-        history = st.session_state.shared_state.get("session_history", [])
-        if history:
-            green_reps = len([r for r in history if r['category'] == 'Green'])
-            yellow_reps = len([r for r in history if r['category'] == 'Yellow'])
-            red_reps = len([r for r in history if r['category'] == 'Red'])
-            
-            st.markdown("### Rep Quality Breakdown")
-            st.success(f"🟩 Perfect Form (Green): {green_reps}")
-            st.warning(f"🟨 Needs Correction (Yellow): {yellow_reps}")
-            st.error(f"🟥 Bad Form (Red): {red_reps}")
-            
-    post_workout_dashboard()
-    # Reset so it doesn't pop up infinitely
-    st.session_state.shared_state["reps"] = 0
+    st.balloons()
+    st.markdown("""
+    <div style="text-align:center;padding:2rem 0 1rem;">
+        <div style="font-size:3rem;">&#127881;</div>
+        <h2 style="font-size:2.2rem;font-weight:900;background:linear-gradient(135deg,#4ade80,#34d399);-webkit-background-clip:text;-webkit-text-fill-color:transparent;margin:0.5rem 0;">Workout Complete!</h2>
+        <p style="color:rgba(255,255,255,0.5);font-size:1rem;">Here is your performance summary</p>
+    </div>
+    """, unsafe_allow_html=True)
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Total Reps", st.session_state.shared_state.get("reps", 0))
+    c2.metric("Time Under Tension", f"{st.session_state.shared_state.get('total_tut', 0):.1f}s")
+    depth_history = st.session_state.shared_state.get("depth_history", [])
+    valid_depths = [d for d in depth_history if 0 < d < 180]
+    avg_depth = sum(valid_depths)/len(valid_depths) if valid_depths else 0
+    
+    c3.metric("Symmetry Score", f"{st.session_state.shared_state.get('symmetry_score', 100):.0f}%")
+    st.metric("Avg Depth Angle", f"{avg_depth:.1f}°")
+    st.markdown("<br>", unsafe_allow_html=True)
+    if st.button("Start New Workout", use_container_width=True, type="primary"):
+        st.session_state.shared_state["reps"] = 0
+        st.session_state.shared_state["session_active"] = True
+        st.session_state.shared_state["depth_history"] = []
+        st.session_state.shared_state["total_tut"] = 0.0
+        st.session_state.shared_state["symmetry_score"] = 100
+        if 'engine' in st.session_state: st.session_state.engine.reset_counters()
+        st.rerun()

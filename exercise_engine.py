@@ -1,6 +1,9 @@
 import time
 from collections import deque
-from exercise_modules import process_squat, process_bicep, process_pushup, process_plank, ExerciseCounter
+from exercise_modules import (
+    process_squat, process_bicep, process_pushup, process_plank, 
+    ExerciseCounter, calculate_angle_3d, calculate_angle_2d
+)
 
 class FormQuality:
     def __init__(self): 
@@ -38,9 +41,10 @@ class ExerciseEngine:
         self.calib_frames_good = []
         self.calib_frames_bad = []
         self.calib_stage = "IDLE" 
-        self.calib_rep_count = 0        # NEW: Track calibration reps
-        self.calib_rep_state = "START"  # NEW: Track calibration state
-        self.target_goal = 0  # NEW: Target Reps or Time to auto-stop
+        self.target_goal = 0  
+        # TIME-BASED CALIB PHASE
+        self.calib_timer_start = None
+        self.calib_phase = "PREP" # PREP -> REC -> NEXT
 
     def reset_counters(self):
         self.state_data['squat_counter'] = ExerciseCounter(0, 100)
@@ -94,33 +98,63 @@ class ExerciseEngine:
         # --- 1. NEW: UI-BUTTON CALIBRATION (CTO PRESS/BURPEE FIX) ---
         if self.current_exercise == "Calibrate_New":
             
+            # --- AUTOMATED TIME-BASED CALIBRATION ---
             if self.calib_stage == "IDLE":
                 self.calib_frames_good = []
                 self.calib_frames_bad = []
-                self.calib_rep_count = 0
-                self.calib_stage = "WAIT_GOOD"
-                return self.state_data, "Use Sidebar to Start Rep 1", 0, 100
+                self.calib_rep_count = 1
+                self.calib_phase = "PREP"
+                self.calib_timer_start = time.time()
+                self.calib_stage = "RUNNING_GOOD"
+                return self.state_data, "Calibration Starting...", 0, 100
 
-            elif self.calib_stage == "WAIT_GOOD":
-                return self.state_data, f"Ready: PERFECT Rep {self.calib_rep_count + 1}/3. Click Start in Sidebar.", 0, 100
+            now = time.time()
+            elapsed = now - self.calib_timer_start
+            
+            if self.calib_stage == "RUNNING_GOOD":
+                if self.calib_phase == "PREP":
+                    if elapsed >= 5.0:
+                        self.calib_phase = "REC"
+                        self.calib_timer_start = now
+                    return self.state_data, f"READY: PERFECT Rep {self.calib_rep_count}/3 in {5.0 - elapsed:.1f}s", 0, 100
                 
-            elif self.calib_stage == "REC_GOOD":
-                self.calib_frames_good.append(landmarks)
-                return self.state_data, f"🔴 RECORDING PERFECT Rep {self.calib_rep_count + 1}... Click Finish when done.", 0, 100
+                elif self.calib_phase == "REC":
+                    self.calib_frames_good.append(landmarks)
+                    if elapsed >= 4.0:
+                        if self.calib_rep_count < 3:
+                            self.calib_phase = "PREP"
+                            self.calib_rep_count += 1
+                        else:
+                            self.calib_stage = "RUNNING_BAD"
+                            self.calib_phase = "PREP"
+                            self.calib_rep_count = 1
+                        self.calib_timer_start = now
+                    return self.state_data, f"🔴 RECORDING PERFECT {self.calib_rep_count}/3... {4.0 - elapsed:.1f}s left", 0, 100
 
-            elif self.calib_stage == "WAIT_BAD":
-                return self.state_data, f"Ready: BAD Rep {self.calib_rep_count + 1}/3. Click Start in Sidebar.", 0, 100
+            elif self.calib_stage == "RUNNING_BAD":
+                if self.calib_phase == "PREP":
+                    if elapsed >= 5.0:
+                        self.calib_phase = "REC"
+                        self.calib_timer_start = now
+                    return self.state_data, f"READY: BAD Rep {self.calib_rep_count}/3 in {5.0 - elapsed:.1f}s", 0, 100
                 
-            elif self.calib_stage == "REC_BAD":
-                self.calib_frames_bad.append(landmarks)
-                return self.state_data, f"🔴 RECORDING BAD Rep {self.calib_rep_count + 1}... Click Finish when done.", 0, 100
+                elif self.calib_phase == "REC":
+                    self.calib_frames_bad.append(landmarks)
+                    if elapsed >= 4.0:
+                        if self.calib_rep_count < 3:
+                            self.calib_phase = "PREP"
+                            self.calib_rep_count += 1
+                        else:
+                            self.calib_stage = "PROCESS"
+                        self.calib_timer_start = now
+                    return self.state_data, f"🔴 RECORDING BAD {self.calib_rep_count}/3... {4.0 - elapsed:.1f}s left", 0, 100
 
             elif self.calib_stage == "PROCESS":
                 from exercise_modules import auto_detect_exercise_mechanics
                 config = auto_detect_exercise_mechanics(self.calib_frames_good, self.calib_frames_bad)
                 self.custom_exercises["Temp_Custom"] = config 
                 self.calib_stage = "DONE"
-                return self.state_data, f"Learned! Primary Joint: {config['primary_joint']}", 0, 100
+                return self.state_data, "Neural Analysis Complete!", 0, 100
                 
             elif self.calib_stage == "DONE":
                 return self.state_data, "Calibration Complete! Switch exercise.", 0, 100
@@ -163,10 +197,33 @@ class ExerciseEngine:
         
         prev_count = self.state_data.get(f"{self.current_exercise}_last_logged", 0)
         
+        # --- METRIC TRACKING ---
         if current_count > prev_count:
-            # REP COMPLETED!
             self.last_rep_quality = self.quality.score 
             
+            # --- Depth Tracking ---
+            if 'depth_history' not in self.state_data: self.state_data['depth_history'] = []
+            self.state_data['depth_history'].append(angle)
+            
+            # --- Symmetry Logic ---
+            if self.current_exercise == "Squats":
+                l_k = calculate_angle_3d(landmarks[23], landmarks[25], landmarks[27])
+                r_k = calculate_angle_3d(landmarks[24], landmarks[26], landmarks[28])
+                diff = abs(l_k - r_k)
+                symm = max(0, 100 - (diff * 2))
+                self.state_data['symmetry_score'] = (0.7 * self.state_data.get('symmetry_score', 100)) + (0.3 * symm)
+            elif self.current_exercise == "Bicep Curls":
+                l_e = calculate_angle_2d(landmarks[11], landmarks[13], landmarks[15])
+                r_e = calculate_angle_2d(landmarks[12], landmarks[14], landmarks[16])
+                diff = abs(l_e - r_e)
+                symm = max(0, 100 - (diff * 1.5))
+                self.state_data['symmetry_score'] = (0.7 * self.state_data.get('symmetry_score', 100)) + (0.3 * symm)
+            
+            # --- TUT Accumulation ---
+            rep_duration = time.time() - self.state_data.get('rep_start_time', time.time())
+            self.state_data['total_tut'] = self.state_data.get('total_tut', 0.0) + rep_duration
+            self.state_data['rep_start_time'] = time.time()
+
             # --- Categorize Rep Storage ---
             if 'session_history' not in self.state_data:
                 self.state_data['session_history'] = []
@@ -179,12 +236,11 @@ class ExerciseEngine:
                 
             self.state_data['session_history'].append({"rep": current_count, "category": category})
             
-        # Logging handled in app.py to prevent race conditions
-        self.state_data[f"{self.current_exercise}_last_logged"] = current_count
-        
-        # --- FIX: Reset memory ONLY after a rep completes ---
-        if current_count > prev_count:
             self.quality = FormQuality()
+        
+        # Start timer on first movement if not already started
+        if self.state_data.get('rep_start_time') is None and angle < 160:
+            self.state_data['rep_start_time'] = time.time()
 
         # --- TARGET GOAL AUTO-STOP LOGIC ---
         if self.state_data.get('session_active', False) and self.target_goal > 0:

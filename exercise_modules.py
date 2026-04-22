@@ -1,5 +1,66 @@
 import numpy as np
 import time
+import random
+
+# Upgraded Dictionary linking Biomechanical Errors to Internal/External Cues
+EXERCISE_CUES = {
+    "Squats": {
+        "shallow_depth": {
+            "internal": "Drop your hips lower, squeeze your core.",
+            "external": "Sit backward into an invisible chair."
+        },
+        "knee_valgus": {
+            "internal": "Squeeze your glutes to pull knees out.",
+            "external": "Push the floor apart with your feet."
+        },
+        "perfect": {
+            "internal": "Brace core tightly, squeeze glutes at the top.",
+            "external": "Drive the floor away aggressively."
+        }
+    },
+    "Bicep Curls": {
+        "momentum": {
+            "internal": "Pin your elbows to your ribs, strict isolation.",
+            "external": "Control the weight, don't let it swing you."
+        },
+        "half_rep": {
+            "internal": "Squeeze biceps fully at the top, extend fully at the bottom.",
+            "external": "Drive the weight all the way to your shoulders."
+        },
+        "perfect": {
+            "internal": "Squeeze biceps at the top, control the descent.",
+            "external": "Imagine your arms are hinges, only move the forearms."
+        }
+    },
+    "Push-ups": {
+        "shallow": {
+            "internal": "Brace core, keep a straight line from head to heels.",
+            "external": "Imagine pushing the floor away from you."
+        },
+        "perfect": {
+            "internal": "Tighten your glutes and core, lead with your chest.",
+            "external": "Touch your chest to an invisible target on the floor."
+        }
+    },
+    "Plank": {
+        "sagging": {
+            "internal": "Squeeze your glutes and draw your navel to spine.",
+            "external": "Push your heels back to create a straight line."
+        },
+        "perfect": {
+            "internal": "Engage every muscle, maintain a neutral spine.",
+            "external": "Imagine you are a solid bridge from head to toe."
+        }
+    }
+}
+
+def get_smart_cue(exercise, error_type):
+    """Returns both Internal and External cues so the user can see both coaching styles."""
+    try:
+        cues = EXERCISE_CUES[exercise][error_type]
+        return f"INTERNAL: {cues['internal']} EXTERNAL: {cues['external']}"
+    except KeyError:
+        return "Check your form."
 
 def calculate_angle_3d(a, b, c):
     a = np.array([a.x, a.y, a.z])
@@ -21,11 +82,21 @@ def calculate_angle_2d(a, b, c):
 
 class ExerciseCounter:
     def __init__(self, start_threshold, end_threshold):
+        # Safety catch: If calibration span is dangerously small, force it wider
+        span = abs(start_threshold - end_threshold)
+        if span < 40: 
+            if start_threshold > end_threshold:
+                end_threshold = start_threshold - 60
+            else:
+                end_threshold = start_threshold + 60
+                
         self.start_thresh = start_threshold
         self.end_thresh = end_threshold
-        self.state = "START" 
+        
+        # --- THE FIX: Start in an INIT setup state ---
+        self.state = "INIT" 
         self.reps = 0
-        self.feedback = "Ready"
+        self.feedback = "Get in starting position..."
         self.progress = 0
         
     def update(self, metric):
@@ -34,22 +105,35 @@ class ExerciseCounter:
         
         self.progress = min(100, max(0, int((current_dist / span) * 100)))
         
-        if self.state == "START":
+        # ==========================================
+        # THE IRON GATE LOGIC (Stops Fake Reps)
+        # ==========================================
+        
+        # 1. THE SETUP GATE: Force the user to be fully relaxed (0-20%) before starting!
+        if self.state == "INIT":
+            if self.progress <= 20:
+                self.state = "START"
+                self.feedback = "Ready! Start Rep."
+            else:
+                self.feedback = "Return to start position..."
+                
+        # 2. THE UPWARD GATE
+        elif self.state == "START":
             if self.progress < 20: self.feedback = "Ready"
-            elif self.progress < 50: self.feedback = "Start Rep..."
-            elif self.progress < 70: self.feedback = "Go Further..."
+            elif self.progress < 85: self.feedback = "Go Further..."
             
-            # Widened the net: Catch the rep at 70% progress instead of 75%
-            if self.progress >= 70:
+            # MUST hit 85% of the movement to trigger the "MID" phase.
+            if self.progress >= 85:
                 self.state = "MID"
                 self.feedback = "Good! Now Return"
         
+        # 3. THE DOWNWARD GATE
         elif self.state == "MID":
-            if self.progress >= 70: self.feedback = "Hold / Good Depth"
-            elif self.progress > 30: self.feedback = "Returning..."
+            if self.progress >= 80: self.feedback = "Hold / Good Depth"
+            elif self.progress > 15: self.feedback = "Returning..."
             
-            # Widened the net: Count the rep early on the way back up to prevent misses
-            if self.progress <= 30: 
+            # MUST return all the way to 15% to get the point!
+            if self.progress <= 15: 
                 self.reps += 1
                 self.state = "START"
                 self.feedback = "Rep Counted!"
@@ -66,7 +150,7 @@ def process_squat(lm, state_data, quality, logger=None):
     r_angle = calculate_angle_3d(lm[24], lm[26], lm[28])
     raw_angle = (l_angle + r_angle) / 2
     
-    # FAST SMOOTHING: 60% reality, 40% memory (Snappy and responsive)
+    # Smooth output
     angle = (0.6 * raw_angle) + (0.4 * state_data.get('smoothed_squat_angle', raw_angle))
     state_data['smoothed_squat_angle'] = angle
     
@@ -99,20 +183,25 @@ def process_squat(lm, state_data, quality, logger=None):
         actual_rom = 170.0 - final_depth
         raw_accuracy = (actual_rom / 80.0) * 100
         
-        # RELAXED BOUNCER (40% threshold to account for mathematical smoothing flattening the peak)
         if raw_accuracy < 40: 
             reps = prev_count 
             squat_counter.reps = prev_count
             squat_counter.state = "START" 
+            
+            # AI COACH FETCHES CUE
+            coach_cue = get_smart_cue("Squats", "shallow_depth")
+            
             fb = "Too Shallow! Rep Ignored."
-            quality.penalize(50, "Rep Ignored: Drop your hips lower.")
+            quality.penalize(50, coach_cue) # Send the smart cue to the UI and Audio!
             quality.score = int(raw_accuracy) 
         else:
             quality.score = max(0, min(100, raw_accuracy))
             left_knee, right_knee = lm[25], lm[26]
             left_ankle, right_ankle = lm[27], lm[28]
             if abs(left_knee.x - right_knee.x) < (abs(left_ankle.x - right_ankle.x) * 0.7):
-                quality.penalize(15, "Knee Valgus: Push knees outward.")
+                # AI COACH FETCHES CUE
+                coach_cue = get_smart_cue("Squats", "knee_valgus")
+                quality.penalize(15, coach_cue) # Send to UI
 
         state_data['min_depth'] = 180
     
@@ -122,11 +211,10 @@ def process_squat(lm, state_data, quality, logger=None):
 def process_bicep(lm, state_data, quality, logger=None):
     curl_counter = state_data['curl_counter']
     
-    # VISIBILITY FIX: Dropped threshold to 0.2 so the AI doesn't go blind when you move fast
     valid_angles = []
-    if lm[11].visibility > 0.2 and lm[13].visibility > 0.2 and lm[15].visibility > 0.2:
+    if lm[11].visibility > 0.3 and lm[13].visibility > 0.3 and lm[15].visibility > 0.3:
         valid_angles.append(calculate_angle_2d(lm[11], lm[13], lm[15]))
-    if lm[12].visibility > 0.2 and lm[14].visibility > 0.2 and lm[16].visibility > 0.2:
+    if lm[12].visibility > 0.3 and lm[14].visibility > 0.3 and lm[16].visibility > 0.3:
         valid_angles.append(calculate_angle_2d(lm[12], lm[14], lm[16]))
         
     if valid_angles:
@@ -135,7 +223,6 @@ def process_bicep(lm, state_data, quality, logger=None):
     else:
         raw_angle = state_data.get('last_valid_bicep', 160)
         
-    # FAST SMOOTHING
     angle = (0.6 * raw_angle) + (0.4 * state_data.get('smoothed_bicep_angle', raw_angle))
     state_data['smoothed_bicep_angle'] = angle
     
@@ -147,11 +234,16 @@ def process_bicep(lm, state_data, quality, logger=None):
     
     if len(angle_history) >= 2:
         dt = current_time - angle_history[0][0]
-        if dt > 0.05: 
+        # Wait a minimum of 0.1 seconds to get a stable speed, preventing extreme jumps from micro-jitter
+        if dt > 0.1: 
             speed = abs(angle - angle_history[0][1]) / dt
             is_lifting = angle < angle_history[0][1] 
-            if is_lifting and speed > 250:
-                quality.penalize(10, "Momentum Error: Control the weight, don't swing.")
+            
+            # THE FIX: Massively increased threshold to 1000 so it ignores AI tracking jitter entirely
+            if is_lifting and speed > 1000:
+                # AI COACH FETCHES CUE
+                coach_cue = get_smart_cue("Bicep Curls", "momentum")
+                quality.penalize(10, coach_cue)
 
     if 'current_rep_min_angle' not in state_data:
         state_data['current_rep_min_angle'] = 180
@@ -164,15 +256,18 @@ def process_bicep(lm, state_data, quality, logger=None):
     prev_count = state_data.get('bicep_curl_count', 0)
     if reps > prev_count:
         actual_rom = 160.0 - state_data['current_rep_min_angle']
-        raw_accuracy = (actual_rom / 120.0) * 100
+        raw_accuracy = (actual_rom / 110.0) * 100
         
-        # RELAXED BOUNCER
         if raw_accuracy < 40:
             reps = prev_count 
             curl_counter.reps = prev_count
             curl_counter.state = "START" 
+            
+            # AI COACH FETCHES CUE
+            coach_cue = get_smart_cue("Bicep Curls", "half_rep")
+            
             fb = "Half-Rep Ignored!"
-            quality.penalize(50, "Rep Ignored: Curl the weight all the way up.")
+            quality.penalize(50, coach_cue)
             quality.score = int(raw_accuracy)
         else:
             quality.score = max(0, min(100, raw_accuracy))
@@ -186,9 +281,9 @@ def process_pushup(lm, state_data, quality, logger=None):
     pushup_counter = state_data['pushup_counter']
     
     valid_angles = []
-    if lm[11].visibility > 0.2 and lm[13].visibility > 0.2 and lm[15].visibility > 0.2:
+    if lm[11].visibility > 0.3 and lm[13].visibility > 0.3 and lm[15].visibility > 0.3:
         valid_angles.append(calculate_angle_2d(lm[11], lm[13], lm[15]))
-    if lm[12].visibility > 0.2 and lm[14].visibility > 0.2 and lm[16].visibility > 0.2:
+    if lm[12].visibility > 0.3 and lm[14].visibility > 0.3 and lm[16].visibility > 0.3:
         valid_angles.append(calculate_angle_2d(lm[12], lm[14], lm[16]))
         
     if valid_angles:
@@ -214,7 +309,6 @@ def process_pushup(lm, state_data, quality, logger=None):
         actual_rom = 170.0 - min_ang
         raw_accuracy = (actual_rom / 90.0) * 100
         
-        # RELAXED BOUNCER
         if raw_accuracy < 40:
             reps = prev_count 
             pushup_counter.reps = prev_count
@@ -271,6 +365,9 @@ def auto_detect_exercise_mechanics(good_frames, bad_frames):
             primary_joint = joint
             start_angle = angles[0] 
             end_angle = j_min if start_angle > (j_max + j_min)/2 else j_max
+
+    if max_range < 15: # Safety fallback if no movement detected
+        return {"primary_joint": "Elbow", "start_threshold": 160, "end_threshold": 60, "bad_threshold": 80}
 
     bad_penalty_thresh = end_angle 
     if bad_frames:
