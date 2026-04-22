@@ -138,7 +138,7 @@ class ExerciseCounter:
                 self.state = "START"
                 self.feedback = "Rep Counted!"
 
-        return self.reps, self.feedback, self.progress
+        return self.reps, self.feedback
 
 def get_dist_2d(a, b):
     return np.linalg.norm(np.array([a.x, a.y]) - np.array([b.x, b.y]))
@@ -175,7 +175,7 @@ def process_squat(lm, state_data, quality, logger=None):
         if angle < current_min:
             state_data['min_depth'] = angle
         
-    reps, fb, sm_progress = squat_counter.update(best_progress)
+    reps, fb = squat_counter.update(best_progress)
     
     prev_count = state_data.get('squat_count', 0)
     if reps > prev_count:
@@ -251,7 +251,7 @@ def process_bicep(lm, state_data, quality, logger=None):
     if curl_counter.state == "MID" or angle < 140:
         state_data['current_rep_min_angle'] = min(state_data['current_rep_min_angle'], angle)
 
-    reps, fb, prog = curl_counter.update(angle)
+    reps, fb = curl_counter.update(angle)
 
     prev_count = state_data.get('bicep_curl_count', 0)
     if reps > prev_count:
@@ -301,7 +301,7 @@ def process_pushup(lm, state_data, quality, logger=None):
     if pushup_counter.state == "MID" or angle < 150:
         state_data['min_pushup_angle'] = min(state_data['min_pushup_angle'], angle)
         
-    reps, fb, prog = pushup_counter.update(angle)
+    reps, fb = pushup_counter.update(angle)
     
     prev_count = state_data.get('pushup_count', 0)
     if reps > prev_count:
@@ -340,10 +340,10 @@ def process_plank(lm, state_data, quality, logger=None):
         return state_data, "Straighten Hips, push heels back", hip, quality.score
 
 def get_joint_angle(lm, joint_name):
-    if joint_name == "Elbow": return min(calculate_angle_2d(lm[11], lm[13], lm[15]), calculate_angle_2d(lm[12], lm[14], lm[16]))
-    elif joint_name == "Shoulder": return min(calculate_angle_2d(lm[23], lm[11], lm[13]), calculate_angle_2d(lm[24], lm[12], lm[14]))
-    elif joint_name == "Hip": return min(calculate_angle_2d(lm[11], lm[23], lm[25]), calculate_angle_2d(lm[12], lm[24], lm[26]))
-    elif joint_name == "Knee": return min(calculate_angle_2d(lm[23], lm[25], lm[27]), calculate_angle_2d(lm[24], lm[26], lm[28]))
+    if joint_name == "Elbow": return min(calculate_angle_3d(lm[11], lm[13], lm[15]), calculate_angle_3d(lm[12], lm[14], lm[16]))
+    elif joint_name == "Shoulder": return min(calculate_angle_3d(lm[23], lm[11], lm[13]), calculate_angle_3d(lm[24], lm[12], lm[14]))
+    elif joint_name == "Hip": return min(calculate_angle_3d(lm[11], lm[23], lm[25]), calculate_angle_3d(lm[12], lm[24], lm[26]))
+    elif joint_name == "Knee": return min(calculate_angle_3d(lm[23], lm[25], lm[27]), calculate_angle_3d(lm[24], lm[26], lm[28]))
     return 180
 
 def auto_detect_exercise_mechanics(good_frames, bad_frames):
@@ -384,7 +384,7 @@ def process_custom_exercise(lm, state_data, quality, config, logger=None):
     angle = (0.6 * raw_angle) + (0.4 * state_data.get('smoothed_custom_angle', raw_angle))
     state_data['smoothed_custom_angle'] = angle
     
-    reps, fb, prog = state_data['custom_counter'].update(angle)
+    reps, fb = state_data['custom_counter'].update(angle)
     
     current_extreme = state_data.get('custom_extreme_angle', angle)
     if config['start_threshold'] > config['end_threshold']: 

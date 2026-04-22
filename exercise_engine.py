@@ -113,14 +113,14 @@ class ExerciseEngine:
             
             if self.calib_stage == "RUNNING_GOOD":
                 if self.calib_phase == "PREP":
-                    if elapsed >= 5.0:
+                    if elapsed >= 3.0:
                         self.calib_phase = "REC"
                         self.calib_timer_start = now
-                    return self.state_data, f"READY: PERFECT Rep {self.calib_rep_count}/3 in {5.0 - elapsed:.1f}s", 0, 100
+                    return self.state_data, f"READY: PERFECT Rep {self.calib_rep_count}/3 in {3.0 - elapsed:.1f}s", 0, 100
                 
                 elif self.calib_phase == "REC":
                     self.calib_frames_good.append(landmarks)
-                    if elapsed >= 4.0:
+                    if elapsed >= 3.0:
                         if self.calib_rep_count < 3:
                             self.calib_phase = "PREP"
                             self.calib_rep_count += 1
@@ -129,25 +129,25 @@ class ExerciseEngine:
                             self.calib_phase = "PREP"
                             self.calib_rep_count = 1
                         self.calib_timer_start = now
-                    return self.state_data, f"🔴 RECORDING PERFECT {self.calib_rep_count}/3... {4.0 - elapsed:.1f}s left", 0, 100
+                    return self.state_data, f"🔴 RECORDING PERFECT {self.calib_rep_count}/3... {3.0 - elapsed:.1f}s left", 0, 100
 
             elif self.calib_stage == "RUNNING_BAD":
                 if self.calib_phase == "PREP":
-                    if elapsed >= 5.0:
+                    if elapsed >= 3.0:
                         self.calib_phase = "REC"
                         self.calib_timer_start = now
-                    return self.state_data, f"READY: BAD Rep {self.calib_rep_count}/3 in {5.0 - elapsed:.1f}s", 0, 100
+                    return self.state_data, f"READY: BAD Rep {self.calib_rep_count}/3 in {3.0 - elapsed:.1f}s", 0, 100
                 
                 elif self.calib_phase == "REC":
                     self.calib_frames_bad.append(landmarks)
-                    if elapsed >= 4.0:
+                    if elapsed >= 3.0:
                         if self.calib_rep_count < 3:
                             self.calib_phase = "PREP"
                             self.calib_rep_count += 1
                         else:
                             self.calib_stage = "PROCESS"
                         self.calib_timer_start = now
-                    return self.state_data, f"🔴 RECORDING BAD {self.calib_rep_count}/3... {4.0 - elapsed:.1f}s left", 0, 100
+                    return self.state_data, f"🔴 RECORDING BAD {self.calib_rep_count}/3... {3.0 - elapsed:.1f}s left", 0, 100
 
             elif self.calib_stage == "PROCESS":
                 from exercise_modules import auto_detect_exercise_mechanics
@@ -166,15 +166,19 @@ class ExerciseEngine:
             if config:
                 from exercise_modules import process_custom_exercise
                 res = process_custom_exercise(landmarks, self.state_data, self.quality, config, self.logger)
+                return res
             else:
                 return self.state_data, "Error: Config not found", 0, 0
                 
         elif self.current_exercise == "Squats":
             res = process_squat(landmarks, self.state_data, self.quality, self.logger)
+            return res
         elif self.current_exercise == "Bicep Curls":
             res = process_bicep(landmarks, self.state_data, self.quality, self.logger)
+            return res
         elif self.current_exercise == "Push-ups":
             res = process_pushup(landmarks, self.state_data, self.quality, self.logger)
+            return res
         elif self.current_exercise == "Plank":
             state, feedback, angle, _ = process_plank(landmarks, self.state_data, self.quality)
             if self.logger:

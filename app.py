@@ -8,7 +8,7 @@ from streamlit_webrtc import webrtc_streamer, RTCConfiguration, WebRtcMode
 from mediapipe.tasks import python
 from mediapipe.tasks.python import vision
 import av, time, threading, urllib.request
-import math
+import math, base64
 
 # ==========================================
 # --- PRO UI DESIGN SYSTEM ---
@@ -197,9 +197,11 @@ html, body {
 }
 
 /* ── Typography ── */
-body, .stApp {
+html, body {
+    background-color: #000 !important;
     font-family: 'Inter', sans-serif;
-    color: rgba(255, 255, 255, 0.85);
+    color: #fff;
+    scroll-behavior: smooth !important;
 }
 
 h1, h2, h3, h4, h5, h6 {
@@ -416,7 +418,14 @@ if 'shared_state' not in st.session_state:
     st.session_state.shared_state = {"reps": 0, "timer": 0.0, "feedback": "Ready", "quality": 100, "active_errors": [], "total_tut": 0.0, "depth_history": [], "symmetry_score": 100}
 shared_state = st.session_state.shared_state
 
-DEMO_VIDEOS = {"Squats": "assets/demos/squat.mp4", "Bicep Curls": "assets/demos/bicep_curl.mp4", "Push-ups": "assets/demos/pushup.mp4", "Plank": "assets/demos/plank.mp4"}
+if 'demo_videos' not in st.session_state:
+    st.session_state.demo_videos = {
+        "Squats": "assets/demos/squat.mp4", 
+        "Bicep Curls": "assets/demos/bicep_curl.mp4", 
+        "Push-ups": "assets/demos/pushup.mp4", 
+        "Plank": "assets/demos/plank.mp4"
+    }
+DEMO_VIDEOS = st.session_state.demo_videos
 MODEL_PATH = "pose_landmarker.task"
 if not os.path.exists(MODEL_PATH): urllib.request.urlretrieve("https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_heavy/float16/1/pose_landmarker_heavy.task", MODEL_PATH)
 
@@ -539,10 +548,17 @@ class VideoProcessor:
                     except: pass
             if not audio_to_speak: self.last_queued_audio = ""
 
-            # --- RENDER MODERN HUD ---
-            target_score = quality_score if current_reps > 0 else 0
-            self.smoothed_score = max(0, min(100, (0.15 * target_score) + (0.85 * self.smoothed_score)))
-
+            # --- ACCURATE LIVE GAUGE LOGIC ---
+            # Start at 100%, subtract 25% for each active error
+            active_errors_count = len(current_errors)
+            target_accuracy = max(0, 100 - (active_errors_count * 25))
+            
+            # If session hasn't started or no reps yet, but they are in position, show high score
+            if not current_errors and self.stable_feedback != "Ready":
+                target_accuracy = 100
+                
+            # Smooth the transition for a professional feel
+            self.smoothed_score = (0.1 * target_accuracy) + (0.9 * self.smoothed_score)
             img = render_modern_hud(img, current_reps, self.stable_feedback, self.feedback_expiry, current_errors, self.smoothed_score)
             
             # Warning if body missing (Cleaned up font)
@@ -711,10 +727,10 @@ st.markdown(
     unsafe_allow_html=True
 )
 
-default_exs = list(DEMO_VIDEOS.keys())
-all_exs = default_exs + [f"Custom:{k}" for k in st.session_state.engine.custom_exercises.keys() if k != "Temp_Custom"] if 'engine' in st.session_state else default_exs
-
-# Add "Create New" to the list for UI display
+# --- Ensure Unique List of Exercises ---
+default_exs = ["Squats", "Bicep Curls", "Push-ups", "Plank"]
+custom_exs = [f"Custom:{k}" for k in st.session_state.engine.custom_exercises.keys() if k != "Temp_Custom"]
+all_exs = list(dict.fromkeys(default_exs + custom_exs)) # Maintain order while removing duplicates
 display_exs = all_exs + ["_CREATE_NEW_"]
 
 cols_per_row = 4
@@ -756,6 +772,19 @@ for i in range(0, len(display_exs), cols_per_row):
                 if cols[j].button("Selected ✓" if is_active else "Select", key=f"main_{ex_name}", use_container_width=True):
                     st.session_state.selected_exercise = ex_name
                     st.rerun()
+                
+                # --- DELETE OPTION FOR CUSTOM ---
+                if ex_name.startswith("Custom:"):
+                    if cols[j].button("🗑 Delete", key=f"del_{ex_name}", use_container_width=True, type="secondary"):
+                        real_name = ex_name.replace("Custom:", "")
+                        if real_name in st.session_state.engine.custom_exercises:
+                            del st.session_state.engine.custom_exercises[real_name]
+                        if real_name in st.session_state.exercise_meta:
+                            del st.session_state.exercise_meta[real_name]
+                        if ex_name in st.session_state.demo_videos:
+                            del st.session_state.demo_videos[ex_name]
+                        st.session_state.selected_exercise = None
+                        st.rerun()
 
 st.markdown('<div id="exercise-details-anchor"></div>', unsafe_allow_html=True)
 
@@ -872,7 +901,7 @@ if active_ex == "Calibrate_New":
                     if os.path.exists(st.session_state["temp_video_path"]):
                         if os.path.exists(final_video_path): os.remove(final_video_path)
                         os.replace(st.session_state["temp_video_path"], final_video_path)
-                        DEMO_VIDEOS[new_name] = final_video_path
+                        st.session_state.demo_videos[final_key] = final_video_path
                 
                 # Add to EXERCISE_META list if not present
                 st.session_state.exercise_meta[new_name] = {"icon": "🔥", "desc": "User Created", "color": "#f87171"}
@@ -929,7 +958,114 @@ elif active_ex and active_ex != "Calibrate_New":
                 '<div style="font-size:0.7rem;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;color:rgba(255,255,255,0.35);margin-bottom:0.6rem;">&#9654; Exercise Demo</div>',
                 unsafe_allow_html=True
             )
-            st.video(v_file)
+            import base64
+            with open(v_file, "rb") as f:
+                data = base64.b64encode(f.read()).decode()
+            
+            components.html(
+                f"""
+                <style>
+                    @keyframes border-flow {{
+                        0% {{ border-color: rgba(96,165,250,0.2); }}
+                        50% {{ border-color: rgba(96,165,250,0.8); box-shadow: 0 0 20px rgba(96,165,250,0.4); }}
+                        100% {{ border-color: rgba(96,165,250,0.2); }}
+                    }}
+                    @keyframes scanline {{
+                        0% {{ transform: translateY(-100%); }}
+                        100% {{ transform: translateY(100%); }}
+                    }}
+                    .video-wrapper {{
+                        border-radius:24px; 
+                        overflow:hidden; 
+                        background:#000; 
+                        width:100%; 
+                        position:relative; 
+                        border: 2px solid rgba(96,165,250,0.2);
+                        animation: border-flow 4s ease-in-out infinite;
+                        transition: all 0.5s ease;
+                        margin-bottom: 10px;
+                    }}
+                </style>
+                <div class="video-wrapper">
+                    <!-- Digital Grid / Scanline Overlay -->
+                    <div style="
+                        position:absolute; 
+                        inset:0; 
+                        background-image: linear-gradient(rgba(255,255,255,0.03) 1px, transparent 1px), 
+                                          linear-gradient(90deg, rgba(255,255,255,0.03) 1px, transparent 1px);
+                        background-size: 20px 20px;
+                        z-index:4;
+                        pointer-events:none;
+                    "></div>
+                    <div style="
+                        position:absolute; 
+                        top:0; left:0; right:0; height:2px; 
+                        background: rgba(96,165,250,0.3);
+                        z-index:5;
+                        animation: scanline 3s linear infinite;
+                        pointer-events:none;
+                    "></div>
+                    
+                    <!-- Bottom Gradient -->
+                    <div style="
+                        position:absolute; 
+                        inset:0; 
+                        background: linear-gradient(to top, rgba(0,0,0,0.9) 0%, transparent 40%);
+                        z-index:3;
+                        pointer-events:none;
+                    "></div>
+                    
+                    <!-- Telemetry Labels -->
+                    <div style="position:absolute; bottom:12px; left:15px; z-index:10; font-family:'Inter', sans-serif; font-size:0.55rem; color:rgba(96,165,250,0.8); font-weight:800; letter-spacing:0.1em;">
+                        NEURAL SYNC: 99.4%
+                    </div>
+                    <div style="position:absolute; bottom:12px; right:15px; z-index:10; font-family:'Inter', sans-serif; font-size:0.55rem; color:rgba(255,255,255,0.4); font-weight:800; letter-spacing:0.1em;">
+                        STREAM: AV1 / 60FPS
+                    </div>
+
+                    <!-- AI Analyst Badge -->
+                    <div style="
+                        position:absolute; 
+                        top:15px; 
+                        left:15px; 
+                        z-index:10;
+                        background:rgba(0,0,0,0.6);
+                        backdrop-filter:blur(10px);
+                        border:1px solid rgba(96,165,250,0.5);
+                        padding:5px 12px;
+                        border-radius:8px;
+                        font-family: 'Inter', sans-serif;
+                        font-size:0.6rem;
+                        font-weight:900;
+                        color:#60a5fa;
+                        letter-spacing:0.1em;
+                        display:flex;
+                        align-items:center;
+                        gap:8px;
+                        box-shadow: 0 4px 15px rgba(0,0,0,0.3);
+                    ">
+                        <div style="width:6px; height:6px; background:#60a5fa; border-radius:50%; box-shadow:0 0 10px #60a5fa;"></div>
+                        AI DIAGNOSTIC
+                    </div>
+
+                    <video id="demo-video" width="100%" loop muted playsinline style="display:block; object-fit:cover; filter: contrast(1.1) brightness(1.1);">
+                        <source src="data:video/mp4;base64,{data}" type="video/mp4">
+                    </video>
+                </div>
+                <script>
+                    const video = document.getElementById('demo-video');
+                    const options = {{ root: null, threshold: 0.3 }};
+                    const observer = new IntersectionObserver((entries) => {{
+                        entries.forEach(entry => {{
+                            if (entry.isIntersecting) video.play().catch(e => {{}});
+                            else video.pause();
+                        }});
+                    }}, options);
+                    observer.observe(video);
+                </script>
+                """,
+                height=350,
+            )
         else:
             st.markdown(
                 '<div style="background:rgba(255,255,255,0.03);border:1px dashed rgba(255,255,255,0.1);border-radius:14px;padding:3rem;text-align:center;">'
@@ -981,7 +1117,9 @@ if active_ex:
     # ═══════════════════════════════════════════════
     # STEP 4 — LIVE CAMERA TRACKING
     # ═══════════════════════════════════════════════
+    st.markdown("<div style='height:2rem'></div>", unsafe_allow_html=True)
     st.markdown(
+        '<div id="live-camera-anchor" style="height:0px;"></div>'
         '<div style="display:flex;align-items:center;gap:10px;margin-bottom:1rem;">'
         '<div style="width:28px;height:28px;border-radius:50%;background:#a78bfa;display:flex;align-items:center;justify-content:center;font-size:0.75rem;font-weight:800;color:#fff;flex-shrink:0;">4</div>'
         '<p style="font-size:0.72rem;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:rgba(255,255,255,0.5);margin:0;">Live Camera Tracking</p>'
@@ -994,15 +1132,35 @@ if active_ex:
         with info_col:
             stats_placeholder = st.empty()
         with cam_col:
-            st.markdown("""
-                <div class="cam-overlay-container">
-                    <div class="live-indicator"><span class="live-dot"></span>LIVE AI ENGINE</div>
-                    <div class="tech-label">1080P • NEURAL TRACKING • 60FPS</div>
-                </div>
-            """, unsafe_allow_html=True)
-            st_frame = st.empty()
+            # Reserve space for the camera to prevent layout jumps
+            cam_placeholder = st.empty()
             
-            if st.button("🚀 START CINEMATIC TRAINING SESSION", type="primary", use_container_width=True):
+            # Show the button only if camera is NOT running
+            if "cap_running" not in st.session_state:
+                st.session_state.cap_running = False
+
+            if not st.session_state.cap_running:
+                st.markdown("""
+                    <div style="background:rgba(255,255,255,0.03); border:1px dashed rgba(255,255,255,0.1); border-radius:28px; height:400px; display:flex; flex-direction:column; align-items:center; justify-content:center; margin-bottom:1rem;">
+                        <div style="font-size:3rem; margin-bottom:1rem; opacity:0.3;">📷</div>
+                        <div style="color:rgba(255,255,255,0.3); font-size:0.8rem; font-weight:700; letter-spacing:0.1em;">CAMERA STANDBY</div>
+                    </div>
+                """, unsafe_allow_html=True)
+                
+                if st.button("🚀 START CINEMATIC TRAINING SESSION", type="primary", use_container_width=True):
+                    st.session_state.cap_running = True
+                    st.rerun()
+            
+            if st.session_state.cap_running:
+                st.markdown("""
+                    <div class="cam-overlay-container">
+                        <div class="live-indicator"><span class="live-dot"></span>LIVE AI ENGINE</div>
+                        <div class="tech-label">1080P • NEURAL TRACKING • 60FPS</div>
+                    </div>
+                """, unsafe_allow_html=True)
+                st_frame = st.empty()
+                
+                # Robust Camera Initialization
                 # Robust Camera Initialization
                 cap = None
                 for idx in [0, 1]:
@@ -1016,6 +1174,23 @@ if active_ex:
                 else:
                     status_placeholder = st.empty()
                     status_placeholder.success("✅ Camera Connected. Initializing AI Engine...")
+                    
+                    # --- AUTO-SCROLL TO CAMERA ---
+                    components.html(
+                        """
+                        <script>
+                            function scrollToCamera() {
+                                var element = window.parent.document.getElementById('live-camera-anchor');
+                                if (element) {
+                                    element.scrollIntoView({behavior: 'smooth', block: 'start'});
+                                }
+                            }
+                            scrollToCamera();
+                        </script>
+                        """,
+                        height=0
+                    )
+                    
                     time.sleep(0.5)
                     status_placeholder.empty()
 
@@ -1090,69 +1265,60 @@ if active_ex:
                     <div style="font-size:0.65rem; color:rgba(255,255,255,0.4);">Perform 1 full rep</div>
                 </div>
             </div>
-            <div style="display:flex; align-items:center; gap:12px;">
-                <div style="width:28px; height:28px; background:rgba(255,255,255,0.1); border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:0.7rem; color:#fff; border:1px solid rgba(255,255,255,0.2);">3</div>
-                <div>
-                    <div style="font-size:0.8rem; font-weight:700; color:#fff;">Analyze</div>
-                    <div style="font-size:0.65rem; color:rgba(255,255,255,0.4);">Automatic Neural Sync</div>
-                </div>
-            </div>
         </div>
-        <div style="margin-top:1.5rem; padding:10px; background:rgba(255,107,107,0.1); border-radius:10px; border:1px solid rgba(255,107,107,0.2); font-size:0.65rem; color:#ff6b6b; text-align:center;">
-            ⚡ FULLY HANDS-FREE SEQUENCE
-        </div>
-    </div>
-    <div style="background:rgba(255,107,107,0.08); border:1px solid rgba(255,107,107,0.2); border-radius:18px; padding:1.2rem; margin-top:1.5rem; position:relative; overflow:hidden;">
-        <div style="position:absolute; top:0; left:0; width:3px; height:100%; background:#ff6b6b;"></div>
-        <div style="font-size:0.65rem; color:#ff6b6b; font-weight:800; text-transform:uppercase; margin-bottom:0.5rem; letter-spacing:0.08em;">Neural Instruction</div>
-        <div style="font-size:1.1rem; font-weight:700; color:#fff; line-height:1.4;">{last_stable_feedback if last_stable_feedback else "Positioning..."}</div>
     </div>
 </div>
 """, unsafe_allow_html=True)
                             else:
-                                stats_placeholder.markdown(f"""
-<div style="background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.12); border-radius:28px; padding:2rem; backdrop-filter:blur(30px); box-shadow: 0 30px 60px rgba(0,0,0,0.5); position:relative; overflow:hidden;">
-    <div style="position:absolute; top:-50px; right:-50px; width:150px; height:150px; background:radial-gradient(circle, rgba(255,107,107,0.1) 0%, transparent 70%);"></div>
-    <div style="display:flex; align-items:center; gap:8px; margin-bottom:1.8rem;">
-        <div style="width:8px; height:8px; background:#ff6b6b; border-radius:50%; box-shadow:0 0 10px #ff6b6b; animation:pulse-glow 1.5s infinite;"></div>
-        <div style="font-size:0.75rem; font-weight:800; letter-spacing:0.18em; text-transform:uppercase; color:rgba(255,255,255,0.4);">Session Intel</div>
-    </div>
-    <div style="margin-bottom:2.2rem; position:relative;">
-        <div style="font-size:0.68rem; color:rgba(255,255,255,0.3); text-transform:uppercase; letter-spacing:0.12em;">Repetition Count</div>
-        <div style="display:flex; align-items:baseline; gap:10px; margin:0.6rem 0;">
-            <div style="font-size:5.2rem; font-weight:900; color:#fff; line-height:0.85; letter-spacing:-2px;">{highest_reps}</div>
-            <div style="font-size:1.1rem; font-weight:600; color:rgba(255,255,255,0.25);">/ {target_val}</div>
-        </div>
-    </div>
-    <div style="position:relative; height:10px; background:rgba(255,255,255,0.06); border-radius:20px; margin-bottom:2.5rem; overflow:hidden; border:1px solid rgba(255,255,255,0.05);">
-        <div style="height:100%; background:linear-gradient(90deg, #ff6b6b, #ff4444, #ff8e8e); background-size:200% 100%; animation:shimmer 2s linear infinite; width:{min(100, int(highest_reps/max(1,target_val)*100))}%; box-shadow: 0 0 25px rgba(255,107,107,0.5);"></div>
-    </div>
-    <div style="display:grid; grid-template-columns: 1fr 1fr; gap:1.2rem;">
-        <div style="background:rgba(255,255,255,0.03); padding:1rem; border-radius:18px; border:1px solid rgba(255,255,255,0.06); text-align:center;">
-            <div style="font-size:1.2rem; margin-bottom:4px;">⏱️</div>
-            <div style="font-size:0.6rem; color:rgba(255,255,255,0.3); text-transform:uppercase; letter-spacing:0.05em;">Duration</div>
-            <div style="font-size:1.3rem; font-weight:800; color:#fff; margin-top:0.2rem;">{int(st.session_state.shared_state.get('total_tut', 0))}s</div>
-        </div>
-        <div style="background:rgba(255,255,255,0.03); padding:1rem; border-radius:18px; border:1px solid rgba(255,255,255,0.06); text-align:center;">
-            <div style="font-size:1.2rem; margin-bottom:4px;">🎯</div>
-            <div style="font-size:0.6rem; color:rgba(255,255,255,0.3); text-transform:uppercase; letter-spacing:0.05em;">Precision</div>
-            <div style="font-size:1.3rem; font-weight:800; color:#4ade80; margin-top:0.2rem;">{int(st.session_state.shared_state.get('quality', 100))}%</div>
-        </div>
-    </div>
-    <div style="margin-top:2.5rem; padding-top:1.8rem; border-top:1px solid rgba(255,255,255,0.1); display:flex; align-items:center; gap:12px; margin-bottom:1.5rem;">
-        <div style="font-size:1.8rem;">🏋️</div>
-        <div>
-            <div style="font-size:0.6rem; color:rgba(255,255,255,0.3); text-transform:uppercase; letter-spacing:0.1em;">Active Routine</div>
-            <div style="font-size:1.2rem; font-weight:900; color:#fff; margin-top:0.1rem; background:linear-gradient(90deg, #fff, #ff6b6b); -webkit-background-clip:text; -webkit-text-fill-color:transparent;">{active_ex}</div>
-        </div>
-    </div>
-    <div style="background:rgba(96,165,250,0.08); border:1px solid rgba(96,165,250,0.2); border-radius:18px; padding:1.2rem; position:relative; overflow:hidden;">
+                                with stats_placeholder:
+                                    components.html(f"""
+<div style="font-family: 'Inter', system-ui, sans-serif; background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.12); border-radius:28px; padding:1.5rem; backdrop-filter:blur(30px); box-shadow: 0 20px 40px rgba(0,0,0,0.4); position:relative; overflow:hidden; height:450px;">
+    <div style="position:absolute; top:-50px; right:-50px; width:150px; height:150px; background:radial-gradient(circle, rgba(255,107,107,0.08) 0%, transparent 70%);"></div>
+    
+    <div style="background:rgba(96,165,250,0.1); border:1px solid rgba(96,165,250,0.2); border-radius:16px; padding:1rem; position:relative; overflow:hidden; margin-bottom:1.5rem;">
         <div style="position:absolute; top:0; left:0; width:3px; height:100%; background:#60a5fa;"></div>
-        <div style="font-size:0.65rem; color:#60a5fa; font-weight:800; text-transform:uppercase; margin-bottom:0.5rem; letter-spacing:0.08em;">Live AI Coach</div>
-        <div style="font-size:1.1rem; font-weight:700; color:#fff; line-height:1.4;">{last_stable_feedback if (time.time() < feedback_expiry_native and last_stable_feedback) else "Maintain focus..."}</div>
+        <div style="font-size:0.6rem; color:#60a5fa; font-weight:800; text-transform:uppercase; margin-bottom:0.3rem; letter-spacing:0.05em;">Live AI Coach</div>
+        <div style="font-size:1rem; font-weight:700; color:#fff; line-height:1.3;">{last_stable_feedback if (time.time() < feedback_expiry_native and last_stable_feedback) else "Maintain focus..."}</div>
+    </div>
+
+    <div style="display:flex; align-items:center; gap:8px; margin-bottom:1rem;">
+        <div style="width:8px; height:8px; background:#ff6b6b; border-radius:50%; box-shadow:0 0 10px #ff6b6b; animation:pulse-glow 1.5s infinite;"></div>
+        <div style="font-size:0.7rem; font-weight:800; letter-spacing:0.15em; text-transform:uppercase; color:rgba(255,255,255,0.4);">Session Intel</div>
+    </div>
+    
+    <div style="margin-bottom:1.2rem;">
+        <div style="font-size:0.65rem; color:rgba(255,255,255,0.3); text-transform:uppercase;">Repetition Count</div>
+        <div style="display:flex; align-items:baseline; gap:8px; margin:0.3rem 0;">
+            <div style="font-size:4.2rem; font-weight:900; color:#fff; line-height:0.9;">{highest_reps}</div>
+            <div style="font-size:1rem; font-weight:600; color:rgba(255,255,255,0.2);">/ {target_val}</div>
+        </div>
+    </div>
+    
+    <div style="position:relative; height:8px; background:rgba(255,255,255,0.05); border-radius:10px; margin-bottom:1.8rem; overflow:hidden;">
+        <div style="height:100%; background:linear-gradient(90deg, #ff6b6b, #ff4444); width:{min(100, int(highest_reps/max(1,target_val)*100))}%;"></div>
+    </div>
+    
+    <div style="display:grid; grid-template-columns: 1fr 1fr; gap:0.8rem; margin-bottom:1.8rem;">
+        <div style="background:rgba(255,255,255,0.03); padding:0.8rem; border-radius:14px; border:1px solid rgba(255,255,255,0.05); text-align:center;">
+            <div style="font-size:0.55rem; color:rgba(255,255,255,0.3); text-transform:uppercase;">Duration</div>
+            <div style="font-size:1.1rem; font-weight:800; color:#fff;">{int(st.session_state.shared_state.get('total_tut', 0))}s</div>
+        </div>
+        <div style="background:rgba(255,255,255,0.03); padding:0.8rem; border-radius:14px; border:1px solid rgba(255,255,255,0.05); text-align:center;">
+            <div style="font-size:0.55rem; color:rgba(255,255,255,0.3); text-transform:uppercase;">Precision</div>
+            <div style="font-size:1.1rem; font-weight:800; color:#4ade80;">{int(st.session_state.shared_state.get('quality', 100))}%</div>
+        </div>
+    </div>
+    
+    <div style="border-top:1px solid rgba(255,255,255,0.08); padding-top:1.2rem; display:flex; align-items:center; gap:10px;">
+        <div style="font-size:1.2rem;">🏋️</div>
+        <div>
+            <div style="font-size:0.55rem; color:rgba(255,255,255,0.2); text-transform:uppercase;">Active Routine</div>
+            <div style="font-size:1rem; font-weight:900; color:#fff;">{active_ex}</div>
+        </div>
     </div>
 </div>
-""", unsafe_allow_html=True)
+""", height=500)
+
 
                             ret, frame = cap.read()
                             if not ret: 
@@ -1249,42 +1415,59 @@ if active_ex:
                 # Save demo video if frames were captured
                 if active_ex == "Calibrate_New" and len(calib_demo_frames) > 0:
                     if not os.path.exists("custom_assets"): os.makedirs("custom_assets")
-                    # We'll name it properly in the final save step, but save temp for now
-                    temp_path = "custom_assets/temp_demo.mp4"
+                    temp_path = f"custom_assets/temp_{int(time.time())}.mp4"
                     h, w = calib_demo_frames[0].shape[:2]
-                    fourcc = cv2.VideoWriter_fourcc(*'mp4v')
+                    
+                    # Try 'avc1' (H.264) first for browser compatibility
+                    fourcc = cv2.VideoWriter_fourcc(*'avc1')
                     out = cv2.VideoWriter(temp_path, fourcc, 20.0, (w, h))
+                    
+                    # Fallback if avc1 fails
+                    if not out.isOpened():
+                        fourcc = cv2.VideoWriter_fourcc(*'mp4v')
+                        out = cv2.VideoWriter(temp_path, fourcc, 20.0, (w, h))
+                    
                     for f in calib_demo_frames: out.write(f)
                     out.release()
                     st.session_state["temp_video_path"] = temp_path
 
+                st.session_state.cap_running = False
                 st.rerun() # Refresh UI to show Naming/Save options
 
     else:
         s1, c_col, i_col, s2 = st.columns([0.1, 3.2, 1.4, 0.1])
         with i_col:
+            # --- Dynamic Stats for WebRTC Mode ---
+            highest_reps = st.session_state.shared_state.get('reps', 0)
+            target_val = st.session_state.get('target_reps', 10)
+            
             st.markdown(f"""
-<div style="background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.12); border-radius:28px; padding:2rem; backdrop-filter:blur(30px); height:100%; box-shadow: 0 30px 60px rgba(0,0,0,0.5); display:flex; flex-direction:column;">
+<div style="background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.12); border-radius:28px; padding:2rem; backdrop-filter:blur(30px); box-shadow: 0 30px 60px rgba(0,0,0,0.5); position:relative; overflow:hidden;">
+    <div style="position:absolute; top:-50px; right:-50px; width:150px; height:150px; background:radial-gradient(circle, rgba(96,165,250,0.1) 0%, transparent 70%);"></div>
     <div style="display:flex; align-items:center; gap:8px; margin-bottom:1.8rem;">
-        <div style="width:8px; height:8px; background:#4ade80; border-radius:50%; box-shadow:0 0 10px #4ade80;"></div>
-        <div style="font-size:0.75rem; font-weight:800; letter-spacing:0.18em; text-transform:uppercase; color:rgba(255,255,255,0.4);">Cloud Engine</div>
+        <div style="width:8px; height:8px; background:#60a5fa; border-radius:50%; box-shadow:0 0 10px #60a5fa; animation:pulse-glow 1.5s infinite;"></div>
+        <div style="font-size:0.75rem; font-weight:800; letter-spacing:0.18em; text-transform:uppercase; color:rgba(255,255,255,0.4);">Cloud Engine Intel</div>
     </div>
-    
-    <div style="flex:1;">
-        <div style="font-size:1.8rem; font-weight:900; color:#fff; line-height:1.1; margin-bottom:1rem;">Neural Link Active</div>
-        <p style="font-size:0.85rem; color:rgba(255,255,255,0.4); line-height:1.6; margin:0;">Processing low-latency pose telemetry via encrypted WebRTC stream.</p>
+    <div style="margin-bottom:2.2rem; position:relative;">
+        <div style="font-size:0.68rem; color:rgba(255,255,255,0.3); text-transform:uppercase; letter-spacing:0.12em;">Repetition Count</div>
+        <div style="display:flex; align-items:baseline; gap:10px; margin:0.6rem 0;">
+            <div style="font-size:5.2rem; font-weight:900; color:#fff; line-height:0.85; letter-spacing:-2px;">{highest_reps}</div>
+            <div style="font-size:1.1rem; font-weight:600; color:rgba(255,255,255,0.25);">/ {target_val}</div>
+        </div>
     </div>
-
-    <div style="margin-top:2rem; padding-top:1.5rem; border-top:1px solid rgba(255,255,255,0.08);">
-        <div style="display:grid; grid-template-columns: 1fr; gap:0.8rem;">
-            <div style="background:rgba(255,255,255,0.03); padding:0.8rem; border-radius:14px; border:1px solid rgba(255,255,255,0.05);">
-                <div style="font-size:0.6rem; color:rgba(255,255,255,0.3); text-transform:uppercase;">Protocol</div>
-                <div style="font-size:0.9rem; font-weight:700; color:#4ade80; margin-top:0.1rem;">H.264 / Secure STUN</div>
-            </div>
-            <div style="background:rgba(255,255,255,0.03); padding:0.8rem; border-radius:14px; border:1px solid rgba(255,255,255,0.05);">
-                <div style="font-size:0.6rem; color:rgba(255,255,255,0.3); text-transform:uppercase;">Encryption</div>
-                <div style="font-size:0.9rem; font-weight:700; color:#fff; margin-top:0.1rem;">AES-256 E2EE</div>
-            </div>
+    <div style="position:relative; height:10px; background:rgba(255,255,255,0.06); border-radius:20px; margin-bottom:2.5rem; overflow:hidden; border:1px solid rgba(255,255,255,0.05);">
+        <div style="height:100%; background:linear-gradient(90deg, #60a5fa, #3b82f6, #93c5fd); background-size:200% 100%; animation:shimmer 2s linear infinite; width:{min(100, int(highest_reps/max(1,target_val)*100))}%; box-shadow: 0 0 25px rgba(96,165,250,0.5);"></div>
+    </div>
+    <div style="display:grid; grid-template-columns: 1fr 1fr; gap:1.2rem;">
+        <div style="background:rgba(255,255,255,0.03); padding:1rem; border-radius:18px; border:1px solid rgba(255,255,255,0.06); text-align:center;">
+            <div style="font-size:1.2rem; margin-bottom:4px;">⏱️</div>
+            <div style="font-size:0.6rem; color:rgba(255,255,255,0.3); text-transform:uppercase; letter-spacing:0.05em;">Duration</div>
+            <div style="font-size:1.3rem; font-weight:800; color:#fff; margin-top:0.2rem;">{int(st.session_state.shared_state.get('total_tut', 0))}s</div>
+        </div>
+        <div style="background:rgba(255,255,255,0.03); padding:1rem; border-radius:18px; border:1px solid rgba(255,255,255,0.06); text-align:center;">
+            <div style="font-size:1.2rem; margin-bottom:4px;">🎯</div>
+            <div style="font-size:0.6rem; color:rgba(255,255,255,0.3); text-transform:uppercase; letter-spacing:0.05em;">Precision</div>
+            <div style="font-size:1.3rem; font-weight:800; color:#4ade80; margin-top:0.2rem;">{int(st.session_state.shared_state.get('quality', 100))}%</div>
         </div>
     </div>
 </div>
