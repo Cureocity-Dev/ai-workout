@@ -865,8 +865,17 @@ if active_ex == "Calibrate_New":
                 # Save and switch
                 final_key = f"Custom:{new_name}"
                 st.session_state.engine.custom_exercises[new_name] = st.session_state.engine.custom_exercises["Temp_Custom"]
+                
+                # Move temp video to permanent name
+                if st.session_state.get("temp_video_path"):
+                    final_video_path = f"custom_assets/{new_name.replace(' ', '_')}.mp4"
+                    if os.path.exists(st.session_state["temp_video_path"]):
+                        if os.path.exists(final_video_path): os.remove(final_video_path)
+                        os.replace(st.session_state["temp_video_path"], final_video_path)
+                        DEMO_VIDEOS[new_name] = final_video_path
+                
                 # Add to EXERCISE_META list if not present
-                EXERCISE_META[new_name] = {"icon": "🔥", "desc": "User Created", "color": "#f87171"}
+                st.session_state.exercise_meta[new_name] = {"icon": "🔥", "desc": "User Created", "color": "#f87171"}
                 st.session_state.selected_exercise = final_key
                 st.session_state.engine.calib_stage = "IDLE"
                 st.rerun()
@@ -1015,6 +1024,7 @@ if active_ex:
                     local_engine.state_data["session_active"] = False # Enable "Raise Hand to Start"
                     local_engine.target_goal = target_val
                     local_engine.reset_counters()
+                    calib_demo_frames = [] # Buffer for custom video demo
                     st.session_state.shared_state["reps"] = 0
                     st.session_state.shared_state["session_active"] = True
                     st.session_state.shared_state["depth_history"] = []
@@ -1157,8 +1167,10 @@ if active_ex:
 
                             # --- CALIBRATION OVERLAY ---
                             if active_ex == "Calibrate_New":
-                                cv2.rectangle(img, (0, 0), (w, 40), (20,20,20), -1)
                                 cv2.putText(img, "AI AUTO-CALIBRATION: Follow On-Screen Countdown", (20, 25), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255,255,255), 1, cv2.LINE_AA)
+                                # Capture frames for demo if in recording perfect phase
+                                if local_engine.calib_stage == "RUNNING_GOOD" and local_engine.calib_phase == "REC":
+                                    calib_demo_frames.append(img.copy())
                             
                             try:
                                 ai_img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
@@ -1233,6 +1245,19 @@ if active_ex:
                 if cap is not None: cap.release()
                 try: native_landmarker.close()
                 except: pass
+                
+                # Save demo video if frames were captured
+                if active_ex == "Calibrate_New" and len(calib_demo_frames) > 0:
+                    if not os.path.exists("custom_assets"): os.makedirs("custom_assets")
+                    # We'll name it properly in the final save step, but save temp for now
+                    temp_path = "custom_assets/temp_demo.mp4"
+                    h, w = calib_demo_frames[0].shape[:2]
+                    fourcc = cv2.VideoWriter_fourcc(*'mp4v')
+                    out = cv2.VideoWriter(temp_path, fourcc, 20.0, (w, h))
+                    for f in calib_demo_frames: out.write(f)
+                    out.release()
+                    st.session_state["temp_video_path"] = temp_path
+
                 st.rerun() # Refresh UI to show Naming/Save options
 
     else:
