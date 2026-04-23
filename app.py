@@ -1489,7 +1489,7 @@ if active_ex == "Calibrate_New":
 
             st.error(f"🔴 RECORDING PERFECT REP {st.session_state.engine.calib_rep_count + 1}...")
 
-            if st.button("â⏹️¹ Stop & Save Rep", use_container_width=True):
+            if st.button("⏹️ Stop & Save Rep", use_container_width=True):
 
                 st.session_state.engine.calib_rep_count += 1
 
@@ -1519,7 +1519,7 @@ if active_ex == "Calibrate_New":
 
             st.error(f"🟡 RECORDING ERROR PATTERN {st.session_state.engine.calib_rep_count + 1}...")
 
-            if st.button("â⏹️¹ Stop & Save Error", use_container_width=True):
+            if st.button("⏹️ Stop & Save Error", use_container_width=True):
 
                 st.session_state.engine.calib_rep_count += 1
 
@@ -1537,7 +1537,7 @@ if active_ex == "Calibrate_New":
 
             st.success("✅ Data Collected! Analyzing mechanics...")
 
-            if st.button("ðŸ§  Finalize AI Training", use_container_width=True, type="primary"):
+            if st.button("🧠 Finalize AI Training", use_container_width=True, type="primary"):
 
                 # Call processing logic
 
@@ -2531,7 +2531,7 @@ if active_ex:
 
         <div style="background:rgba(255,255,255,0.03); padding:1rem; border-radius:18px; border:1px solid rgba(255,255,255,0.06); text-align:center;">
 
-            <div style="font-size:1.2rem; margin-bottom:4px;">â⏹️±ï¸⏹️</div>
+            <div style="font-size:1.2rem; margin-bottom:4px;">⏱️</div>
 
             <div style="font-size:0.6rem; color:rgba(255,255,255,0.3); text-transform:uppercase; letter-spacing:0.05em;">Duration</div>
 
@@ -2579,7 +2579,7 @@ if active_ex:
 
 # --- PREMIUM POST-WORKOUT DASHBOARD ---
 
-if not st.session_state.shared_state.get("session_active", True) and st.session_state.shared_state.get("reps", 0) > 0:
+if not st.session_state.shared_state.get("session_active", True) and (st.session_state.shared_state.get("reps", 0) > 0 or st.session_state.shared_state.get("timer", 0.0) > 0):
 
     st.balloons()
 
