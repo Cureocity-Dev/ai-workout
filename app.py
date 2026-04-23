@@ -1666,6 +1666,15 @@ elif active_ex and active_ex != "Calibrate_New":
                     unsafe_allow_html=True
 
                 )
+                
+                # --- PRE-WORKOUT VOICE BRIEFING ---
+                if 'spoken_cues' not in st.session_state: st.session_state['spoken_cues'] = set()
+                if active_ex not in st.session_state['spoken_cues']:
+                    briefing_text = f"Preparation for {active_ex}. {cues['internal']}. {cues['external']}"
+                    try: 
+                        tts_engine.speak(briefing_text)
+                        st.session_state['spoken_cues'].add(active_ex)
+                    except: pass
 
     with demo_col:
 
@@ -2410,6 +2419,14 @@ if active_ex:
                                         last_stable_feedback = feedback
 
                                         feedback_expiry_native = time.time() + 2.0
+                                        
+                                        # --- VOICE RESTORATION ---
+                                        try: tts_engine.speak(feedback)
+                                        except: pass
+
+                                    if current_errors:
+                                        try: tts_engine.speak(current_errors[0])
+                                        except: pass
 
                                     # Rep counting...
 
