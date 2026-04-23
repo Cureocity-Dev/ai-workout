@@ -159,32 +159,27 @@ class ExerciseEngine:
             elif self.calib_stage == "DONE":
                 return self.state_data, "Calibration Complete! Switch exercise.", 0, 100
 
-        # --- 2. NEW: CUSTOM EXERCISE ROUTER ---
-        if self.current_exercise.startswith("Custom:"):
+        # --- 2. EXERCISE ROUTER (fall-through to metric tracking below) ---
+        if self.current_exercise == "Plank":
+            state, feedback, angle, _ = process_plank(landmarks, self.state_data, self.quality)
+            if self.logger:
+                self.logger.log_ml_rep(landmarks, "Expert", self.current_exercise, 0, state.get('plank_timer'), angle, angle, 100, 1.0, True)
+            return state, feedback, angle, 100
+        elif self.current_exercise.startswith("Custom:"):
             ex_name = self.current_exercise.split("Custom:")[1]
             config = self.custom_exercises.get(ex_name)
             if config:
                 from exercise_modules import process_custom_exercise
                 res = process_custom_exercise(landmarks, self.state_data, self.quality, config, self.logger)
-                return res
             else:
                 return self.state_data, "Error: Config not found", 0, 0
-                
         elif self.current_exercise == "Squats":
             res = process_squat(landmarks, self.state_data, self.quality, self.logger)
-            return res
         elif self.current_exercise == "Bicep Curls":
             res = process_bicep(landmarks, self.state_data, self.quality, self.logger)
-            return res
         elif self.current_exercise == "Push-ups":
             res = process_pushup(landmarks, self.state_data, self.quality, self.logger)
-            return res
-        elif self.current_exercise == "Plank":
-            state, feedback, angle, _ = process_plank(landmarks, self.state_data, self.quality)
-            if self.logger:
-                self.logger.log_ml_rep(landmarks, "Expert", self.current_exercise, 0, state.get('plank_timer'), angle, angle, 100, 1.0, True)
-            return state, feedback, angle, 100
-        else: 
+        else:
             return self.state_data, "Select Exercise", 0, 0
 
         state, feedback, angle, depth_score = res
