@@ -415,7 +415,7 @@ if 'selected_exercise' not in st.session_state: st.session_state.selected_exerci
 lock = threading.Lock()
 
 if 'shared_state' not in st.session_state:
-    st.session_state.shared_state = {"reps": 0, "timer": 0.0, "feedback": "Ready", "quality": 100, "active_errors": [], "total_tut": 0.0, "depth_history": [], "symmetry_score": 100}
+    st.session_state.shared_state = {"reps": 0, "timer": 0.0, "feedback": "Ready", "quality": 100, "active_errors": [], "total_tut": 0.0, "depth_history": [], "symmetry_score": 100, "session_start_time": 0.0}
 shared_state = st.session_state.shared_state
 
 if 'demo_videos' not in st.session_state:
@@ -1205,6 +1205,7 @@ if active_ex:
                     st.session_state.shared_state["session_active"] = True
                     st.session_state.shared_state["depth_history"] = []
                     st.session_state.shared_state["total_tut"] = 0.0
+                    st.session_state.shared_state["session_start_time"] = time.time()
                     
                     base_options = python.BaseOptions(model_asset_path=MODEL_PATH)
                     options = vision.PoseLandmarkerOptions(base_options=base_options, running_mode=vision.RunningMode.VIDEO)
@@ -1302,7 +1303,7 @@ if active_ex:
     <div style="display:grid; grid-template-columns: 1fr 1fr; gap:0.8rem; margin-bottom:1.8rem;">
         <div style="background:rgba(255,255,255,0.03); padding:0.8rem; border-radius:14px; border:1px solid rgba(255,255,255,0.05); text-align:center;">
             <div style="font-size:0.55rem; color:rgba(255,255,255,0.3); text-transform:uppercase;">Duration</div>
-            <div style="font-size:1.1rem; font-weight:800; color:#fff;">{int(st.session_state.shared_state.get('total_tut', 0))}s</div>
+            <div style="font-size:1.1rem; font-weight:800; color:#fff;">{int(time.time() - st.session_state.shared_state.get('session_start_time', time.time()))}s</div>
         </div>
         <div style="background:rgba(255,255,255,0.03); padding:0.8rem; border-radius:14px; border:1px solid rgba(255,255,255,0.05); text-align:center;">
             <div style="font-size:0.55rem; color:rgba(255,255,255,0.3); text-transform:uppercase;">Precision</div>
@@ -1456,7 +1457,7 @@ if active_ex:
         <div style="background:rgba(255,255,255,0.03); padding:1rem; border-radius:18px; border:1px solid rgba(255,255,255,0.06); text-align:center;">
             <div style="font-size:1.2rem; margin-bottom:4px;">â±ï¸</div>
             <div style="font-size:0.6rem; color:rgba(255,255,255,0.3); text-transform:uppercase; letter-spacing:0.05em;">Duration</div>
-            <div style="font-size:1.3rem; font-weight:800; color:#fff; margin-top:0.2rem;">{int(st.session_state.shared_state.get('total_tut', 0))}s</div>
+            <div style="font-size:1.3rem; font-weight:800; color:#fff; margin-top:0.2rem;">{int(time.time() - st.session_state.shared_state.get('session_start_time', time.time()))}s</div>
         </div>
         <div style="background:rgba(255,255,255,0.03); padding:1rem; border-radius:18px; border:1px solid rgba(255,255,255,0.06); text-align:center;">
             <div style="font-size:1.2rem; margin-bottom:4px;">ðŸŽ¯</div>
